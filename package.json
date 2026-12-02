@@ -1,0 +1,57 @@
+{
+  "name": "codex-for-vscode",
+  "displayName": "Codex for VS Code",
+  "description": "A local Codex client with a session sidebar and editor tabs.",
+  "version": "0.1.0",
+  "publisher": "altivola",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/altivola/codex-for-vscode.git" },
+  "bugs": { "url": "https://github.com/altivola/codex-for-vscode/issues" },
+  "homepage": "https://github.com/altivola/codex-for-vscode#readme",
+  "engines": { "vscode": "^1.94.0" },
+  "categories": ["AI", "Other"],
+  "main": "./src/extension.js",
+  "extensionKind": ["ui"],
+  "activationEvents": ["onWebviewPanel:codexForVscode.chat"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "scripts": {
+    "test": "node --test",
+    "package": "npx --yes --package @vscode/vsce vsce package --no-dependencies"
+  },
+  "contributes": {
+    "commands": [
+      { "command": "codexForVscode.new", "title": "New Session", "category": "Codex for VS Code", "icon": "$(add)" },
+      { "command": "codexForVscode.refresh", "title": "Refresh Sessions", "category": "Codex for VS Code", "icon": "$(refresh)" }
+    ],
+    "viewsContainers": {
+      "activitybar": [{ "id": "codexForVscode", "title": "Codex for VS Code", "icon": "media/sessions.svg" }]
+    },
+    "views": {
+      "codexForVscode": [{ "id": "codexForVscode.sessions", "name": "Sessions" }]
+    },
+    "viewsWelcome": [{
+      "view": "codexForVscode.sessions",
+      "contents": "Start a Codex session in an editor tab.\n[New Session](command:codexForVscode.new)"
+    }],
+    "menus": {
+      "view/title": [
+        { "command": "codexForVscode.new", "when": "view == codexForVscode.sessions", "group": "navigation@1" },
+        { "command": "codexForVscode.refresh", "when": "view == codexForVscode.sessions", "group": "navigation@2" }
+      ]
+    },
+    "configuration": {
+      "title": "Codex for VS Code",
+      "properties": {
+        "codexForVscode.executable": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Absolute path to a Codex CLI binary. When empty, use Codex on PATH or the binary bundled with the official extension."
+        }
+      }
+    }
+  }
+}
