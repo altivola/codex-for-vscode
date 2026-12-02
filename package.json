@@ -1,8 +1,8 @@
 {
   "name": "codex-for-vscode",
-  "displayName": "Codex for VS Code",
+  "displayName": "Codex for VS Code by Altivola",
   "description": "A local Codex client with a session sidebar and editor tabs.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "altivola",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/altivola/codex-for-vscode.git" },

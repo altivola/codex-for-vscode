@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { createInterface } = require('node:readline');
+const { displayName, version } = require('../package.json');
 
 class AppServer extends EventEmitter {
   constructor(executable, options = {}) {
@@ -21,7 +22,7 @@ class AppServer extends EventEmitter {
       this.close(new Error(`Codex app server exited (${signal ?? code}).`));
     });
     this.ready = this.request('initialize', {
-      clientInfo: { name: 'codex_for_vscode', title: 'Codex for VS Code', version: '0.1.0' },
+      clientInfo: { name: 'codex_for_vscode', title: displayName, version },
       capabilities: {
         experimentalApi: true,
         requestAttestation: false,
