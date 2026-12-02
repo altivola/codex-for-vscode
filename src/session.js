@@ -1,123 +1,139 @@
-const MAX_OUTPUT = 30_000;
+const MAX_OUTPUT = 30_000
 
 function title(thread) {
-  return (thread.name || thread.preview || 'New session').trim().replace(/\s+/g, ' ').slice(0, 96) || 'New session';
+  return (thread.name || thread.preview || 'New session').trim().replace(/\s+/g, ' ').slice(0, 96) || 'New session'
 }
 
 function itemView(item) {
-  const { id, type, status } = item;
-  const view = { id, type, status };
+  const { id, type, status } = item
+  const view = { id, type, status }
   switch (type) {
     case 'userMessage':
-      return { ...view, text: item.content.map(input =>
-        input.type === 'text' ? input.text : `[${input.type} attachment]`).join('\n') };
+      return {
+        ...view,
+        text: item.content
+          .map((input) => (input.type === 'text' ? input.text : `[${input.type} attachment]`))
+          .join('\n'),
+      }
     case 'agentMessage':
     case 'plan':
-      return { ...view, text: item.text };
+      return { ...view, text: item.text }
     case 'exitedReviewMode':
-      return { ...view, type: 'agentMessage', text: item.review };
+      return { ...view, type: 'agentMessage', text: item.review }
     case 'commandExecution':
-      return { ...view, label: item.command, text: item.aggregatedOutput?.slice(-MAX_OUTPUT) ?? '', exitCode: item.exitCode };
+      return {
+        ...view,
+        label: item.command,
+        text: item.aggregatedOutput?.slice(-MAX_OUTPUT) ?? '',
+        exitCode: item.exitCode,
+      }
     case 'fileChange':
-      return { ...view, label: item.changes.map(change => change.path).join(', '),
-        text: item.changes.map(change => change.diff).join('\n').slice(0, MAX_OUTPUT), changes: item.changes };
+      return {
+        ...view,
+        label: item.changes.map((change) => change.path).join(', '),
+        text: item.changes
+          .map((change) => change.diff)
+          .join('\n')
+          .slice(0, MAX_OUTPUT),
+        changes: item.changes,
+      }
     case 'mcpToolCall':
-      return { ...view, label: `${item.server} · ${item.tool}`, text: item.error?.message ?? '' };
+      return { ...view, label: `${item.server} · ${item.tool}`, text: item.error?.message ?? '' }
     case 'dynamicToolCall':
-      return { ...view, label: item.tool };
+      return { ...view, label: item.tool }
     default:
-      return undefined;
+      return undefined
   }
 }
 
 class Session {
   constructor(thread) {
-    this.thread = thread;
-    this.turns = new Map();
-    this.approvals = new Map();
-    this.attachments = new Map();
+    this.thread = thread
+    this.turns = new Map()
+    this.approvals = new Map()
+    this.attachments = new Map()
   }
 
   mergeTurns(turns, { history = false, prepend = false } = {}) {
-    const first = new Map();
+    const first = new Map()
     for (const turn of turns) {
-      const state = this.ensureTurn(turn.id);
-      first.set(turn.id, state);
+      const state = this.ensureTurn(turn.id)
+      first.set(turn.id, state)
       if (!history || !state.status) {
-        state.status = turn.status;
-        state.error = turn.error?.message;
+        state.status = turn.status
+        state.error = turn.error?.message
       }
-      state.startedAt ??= turn.startedAt;
-      state.completedAt ??= turn.completedAt;
-      const earlierItems = new Map();
+      state.startedAt ??= turn.startedAt
+      state.completedAt ??= turn.completedAt
+      const earlierItems = new Map()
       for (const item of turn.items ?? []) {
-        const view = itemView(item);
-        if (!view) continue;
-        if (history) earlierItems.set(item.id, state.items.get(item.id) ?? view);
-        else state.items.set(item.id, view);
+        const view = itemView(item)
+        if (!view) continue
+        if (history) earlierItems.set(item.id, state.items.get(item.id) ?? view)
+        else state.items.set(item.id, view)
       }
-      if (history) state.items = new Map([...earlierItems, ...state.items]);
+      if (history) state.items = new Map([...earlierItems, ...state.items])
     }
-    if (prepend) this.turns = new Map([...first, ...this.turns]);
+    if (prepend) this.turns = new Map([...first, ...this.turns])
   }
 
   ensureTurn(id) {
-    if (!this.turns.has(id)) this.turns.set(id, { id, items: new Map() });
-    return this.turns.get(id);
+    if (!this.turns.has(id)) this.turns.set(id, { id, items: new Map() })
+    return this.turns.get(id)
   }
 
   receive(method, params) {
-    const { turnId, itemId, item, turn, delta } = params;
+    const { turnId, itemId, item, turn, delta } = params
     switch (method) {
       case 'thread/tokenUsage/updated':
-        this.tokenUsage = params.tokenUsage;
-        return true;
+        this.tokenUsage = params.tokenUsage
+        return true
       case 'turn/started':
-        this.activeTurn = turn.id;
-        this.plan = undefined;
-        this.error = undefined;
-        this.mergeTurns([turn]);
-        return true;
+        this.activeTurn = turn.id
+        this.plan = undefined
+        this.error = undefined
+        this.mergeTurns([turn])
+        return true
       case 'turn/completed':
-        if (this.activeTurn === turn.id) this.activeTurn = undefined;
-        this.mergeTurns([turn]);
-        this.error = turn.error?.message;
+        if (this.activeTurn === turn.id) this.activeTurn = undefined
+        this.mergeTurns([turn])
+        this.error = turn.error?.message
         for (const [id, approval] of this.approvals) {
-          if (approval.turnId === turn.id) this.approvals.delete(id);
+          if (approval.turnId === turn.id) this.approvals.delete(id)
         }
-        return true;
+        return true
       case 'item/started':
       case 'item/completed': {
-        const view = itemView(item);
-        if (!view) return false;
-        const items = this.ensureTurn(turnId).items;
-        const previous = items.get(item.id);
-        if (view.type === 'commandExecution' && !view.text && previous?.text) view.text = previous.text;
-        items.set(item.id, view);
-        return true;
+        const view = itemView(item)
+        if (!view) return false
+        const items = this.ensureTurn(turnId).items
+        const previous = items.get(item.id)
+        if (view.type === 'commandExecution' && !view.text && previous?.text) view.text = previous.text
+        items.set(item.id, view)
+        return true
       }
       case 'item/agentMessage/delta':
       case 'item/commandExecution/outputDelta': {
-        const items = this.ensureTurn(turnId).items;
-        const command = method === 'item/commandExecution/outputDelta';
-        const view = items.get(itemId) ?? { id: itemId, type: command ? 'commandExecution' : 'agentMessage', text: '' };
-        view.text += delta;
-        if (command) view.text = view.text.slice(-MAX_OUTPUT);
-        items.set(itemId, view);
-        return true;
+        const items = this.ensureTurn(turnId).items
+        const command = method === 'item/commandExecution/outputDelta'
+        const view = items.get(itemId) ?? { id: itemId, type: command ? 'commandExecution' : 'agentMessage', text: '' }
+        view.text += delta
+        if (command) view.text = view.text.slice(-MAX_OUTPUT)
+        items.set(itemId, view)
+        return true
       }
       case 'turn/plan/updated':
-        this.plan = { explanation: params.explanation, steps: params.plan };
-        return true;
+        this.plan = { explanation: params.explanation, steps: params.plan }
+        return true
       case 'error':
-        if (params.willRetry) return false;
-        this.error = params.error.message;
-        return true;
+        if (params.willRetry) return false
+        this.error = params.error.message
+        return true
       case 'serverRequest/resolved':
-        this.approvals.delete(String(params.requestId));
-        return true;
+        this.approvals.delete(String(params.requestId))
+        return true
       default:
-        return false;
+        return false
     }
   }
 
@@ -129,9 +145,12 @@ class Session {
       busy: Boolean(this.busy),
       more: Boolean(this.cursor),
       error: this.error,
-      contextUsage: this.tokenUsage?.modelContextWindow ? {
-        input: this.tokenUsage.last.inputTokens, limit: this.tokenUsage.modelContextWindow,
-      } : undefined,
+      contextUsage: this.tokenUsage?.modelContextWindow
+        ? {
+            input: this.tokenUsage.last.inputTokens,
+            limit: this.tokenUsage.modelContextWindow,
+          }
+        : undefined,
       mode: this.mode === 'plan' ? 'Plan' : undefined,
       model: this.modelDisplayName ?? this.model ?? this.defaultModel ?? this.thread.model,
       effort: this.effort ?? this.defaultEffort ?? this.thread.reasoningEffort,
@@ -139,11 +158,12 @@ class Session {
       plan: this.plan,
       attachments: [...this.attachments].map(([id, item]) => ({ id, label: item.label })),
       approvals: [...this.approvals.values()],
-      turns: [...this.turns.values()].map(turn => ({
-        ...turn, items: [...turn.items.values()].map(({ changes, ...item }) => item),
+      turns: [...this.turns.values()].map((turn) => ({
+        ...turn,
+        items: [...turn.items.values()].map(({ changes, ...item }) => item),
       })),
-    };
+    }
   }
 }
 
-module.exports = { Session, title };
+module.exports = { Session, title }

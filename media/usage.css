@@ -5,33 +5,144 @@ body {
   font-family: var(--vscode-font-family);
   color: var(--vscode-foreground);
 }
-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
-h1, h2, h3, p, dl { margin: 0; }
-h1 { font-size: 28px; }
-h2 { font-size: 17px; }
-h3 { font-size: 13px; }
-header p, section p, dt, caption { color: var(--vscode-descriptionForeground); }
-header p, section p { margin-top: 8px; }
-a { color: var(--vscode-textLink-foreground); }
-section { border-top: 1px solid var(--vscode-panel-border); padding-top: 18px; margin-top: 24px; }
-.limits, dl { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
-.limit, dl div { border: 1px solid var(--vscode-panel-border); padding: 12px; border-radius: 8px; min-width: 180px; }
-.limit strong, dd { display: block; margin: 6px 0; font-size: 18px; }
-meter { display: block; width: 100%; accent-color: var(--vscode-progressBar-background); }
-meter::-webkit-meter-optimum-value { background: var(--vscode-progressBar-background); }
-table { border-collapse: collapse; width: 100%; margin-top: 14px; }
-caption { text-align: left; margin-bottom: 6px; }
-th, td { text-align: left; padding: 6px; border-bottom: 1px solid var(--vscode-panel-border); }
-th { font-weight: 500; }
-tr td:last-child { text-align: right; }
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+h1,
+h2,
+h3,
+p,
+dl {
+  margin: 0;
+}
+h1 {
+  font-size: 28px;
+}
+h2 {
+  font-size: 17px;
+}
+h3 {
+  font-size: 13px;
+}
+header p,
+section p,
+dt,
+caption {
+  color: var(--vscode-descriptionForeground);
+}
+header p,
+section p {
+  margin-top: 8px;
+}
+a {
+  color: var(--vscode-textLink-foreground);
+}
+section {
+  border-top: 1px solid var(--vscode-panel-border);
+  padding-top: 18px;
+  margin-top: 24px;
+}
+.limits,
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.limit,
+dl div {
+  border: 1px solid var(--vscode-panel-border);
+  padding: 12px;
+  border-radius: 8px;
+  min-width: 180px;
+}
+.limit strong,
+dd {
+  display: block;
+  margin: 6px 0;
+  font-size: 18px;
+}
+meter {
+  display: block;
+  width: 100%;
+  accent-color: var(--vscode-progressBar-background);
+}
+meter::-webkit-meter-optimum-value {
+  background: var(--vscode-progressBar-background);
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: 14px;
+}
+caption {
+  text-align: left;
+  margin-bottom: 6px;
+}
+th,
+td {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+th {
+  font-weight: 500;
+}
+tr td:last-child {
+  text-align: right;
+}
 
-.usage-summary { padding: 9px 14px 12px; font-size: var(--vscode-font-size); }
-.account-row, .usage-window > div { display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
-.account-row { color: var(--vscode-descriptionForeground); margin-block: 3px; }
-.account-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-foreground); }
-.account-row strong, .usage-window strong { font-weight: 550; }
-.summary-windows { display: grid; gap: 10px; margin-block: 12px 10px; }
-.usage-window progress { width: 100%; height: 6px; display: block; margin-top: 4px; appearance: none; }
-.usage-window progress::-webkit-progress-bar { border-radius: 4px; background: var(--vscode-editorWidget-background); }
-.usage-window progress::-webkit-progress-value { border-radius: 4px; background: var(--vscode-progressBar-background); }
-.usage-window small { display: block; margin-top: 4px; color: var(--vscode-descriptionForeground); }
+.usage-summary {
+  padding: 9px 14px 12px;
+  font-size: var(--vscode-font-size);
+}
+.account-row,
+.usage-window > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.account-row {
+  color: var(--vscode-descriptionForeground);
+  margin-block: 3px;
+}
+.account-row strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-foreground);
+}
+.account-row strong,
+.usage-window strong {
+  font-weight: 550;
+}
+.summary-windows {
+  display: grid;
+  gap: 10px;
+  margin-block: 12px 10px;
+}
+.usage-window progress {
+  width: 100%;
+  height: 6px;
+  display: block;
+  margin-top: 4px;
+  appearance: none;
+}
+.usage-window progress::-webkit-progress-bar {
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+}
+.usage-window progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--vscode-progressBar-background);
+}
+.usage-window small {
+  display: block;
+  margin-top: 4px;
+  color: var(--vscode-descriptionForeground);
+}

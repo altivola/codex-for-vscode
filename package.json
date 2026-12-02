@@ -37,7 +37,11 @@
     }
   },
   "scripts": {
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "typecheck": "tsc -p .",
     "test": "node --test",
+    "check": "npm run lint && npm run typecheck && npm test",
     "package": "npx --yes --package @vscode/vsce vsce package"
   },
   "contributes": {
@@ -398,5 +402,11 @@
   },
   "dependencies": {
     "markdown-it": "15.0.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.94.0",
+    "typescript": "^7.0.2"
   }
 }
