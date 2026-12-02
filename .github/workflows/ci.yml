@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vsix
-          path: '*.vsix'
+          path: "*.vsix"
 
   # A tag like v0.6.1 publishes a GitHub release with the VSIX.
   # The Marketplace upload is still done by hand (see .claude/skills/release).
