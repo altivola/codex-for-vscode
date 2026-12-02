@@ -36,6 +36,6 @@ Connection errors are recorded in the **Codex for VS Code** output channel.
 
 Open this folder in desktop VS Code and run **Debug: Start Debugging** with the Extension Host launch configuration, or launch VS Code with `--extensionDevelopmentPath="$PWD"`.
 
-Run `npm ci` to install dependencies and `npm test` for local checks. Run `npm run package` to build a VSIX.
+Run `npm ci` to install dependencies and `npm run check` for the same checks as CI (Biome, type check, tests). Run `npm run package` to build a VSIX. See CONTRIBUTING.md for more.
 
 Altivola maintains this independent extension for OpenAI's Codex CLI.
