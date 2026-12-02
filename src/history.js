@@ -3,6 +3,7 @@ const { title } = require('./session')
 
 function pickHistory(load, cached, initialArchived, selectForDeletion = false) {
   let archived = initialArchived
+  /** @type {vscode.QuickPick<any>} */
   const picker = vscode.window.createQuickPick()
   const toggleArchive = {
     iconPath: new vscode.ThemeIcon('archive'),

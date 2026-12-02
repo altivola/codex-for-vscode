@@ -88,6 +88,7 @@ function sessionItems({ threads, sessions, groups, filters, unread, sidebarId, l
   const items = [...shown.values()]
     .filter((group) => !filters.length || chats.has(group.id))
     .map((group) => {
+      /** @type {vscode.TreeItem & { group?: any }} */
       const item = new vscode.TreeItem(group.name, vscode.TreeItemCollapsibleState.Expanded)
       item.id = `group-${group.id}`
       item.group = group

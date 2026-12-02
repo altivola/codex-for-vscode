@@ -47,8 +47,32 @@ function itemView(item) {
 }
 
 class Session {
+  // Set by the extension while the chat is open. Declared here for the type checker.
+  /** @type {any} */ activeTurn
+  /** @type {any} */ busy
+  /** @type {any} */ cursor
+  /** @type {any} */ error
+  /** @type {any} */ mode
+  /** @type {any} */ plan
+  /** @type {any} */ tokenUsage
+  /** @type {any} */ model
+  /** @type {any} */ modelDisplayName
+  /** @type {any} */ defaultModel
+  /** @type {any} */ effort
+  /** @type {any} */ defaultEffort
+  /** @type {any} */ permissionProfile
+  /** @type {any} */ defaultPermissionProfile
+  /** @type {any} */ resumed
+  /** @type {any} */ historyLoaded
+  /** @type {any} */ quote
+  /** @type {any} */ panel
+  /** @type {any} */ editor
+  /** @type {any} */ publishTimer
+  /** @type {any} */ archiving
+
   constructor(thread) {
     this.thread = thread
+    /** @type {Map<string, any>} */
     this.turns = new Map()
     this.approvals = new Map()
     this.attachments = new Map()
@@ -104,6 +128,7 @@ class Session {
         return true
       case 'item/started':
       case 'item/completed': {
+        /** @type {any} */
         const view = itemView(item)
         if (!view) return false
         const items = this.ensureTurn(turnId).items

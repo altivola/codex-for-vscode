@@ -127,6 +127,7 @@ function attachPanel(panel, context, inSidebar = false) {
 
 function activate(context) {
   const output = vscode.window.createOutputChannel('Codex for VS Code')
+  /** @type {vscode.EventEmitter<void>} */
   const change = new vscode.EventEmitter()
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50)
   status.text = '$(comment-discussion) Altivola'
@@ -565,6 +566,7 @@ function activate(context) {
         const text = [message.text.trim(), ...new Set([...attachments.map((item) => item.text), editorContext])]
           .filter(Boolean)
           .join('\n\n')
+        /** @type {any[]} */
         const input = text ? [{ type: 'text', text, text_elements: [] }] : []
         for (const item of attachments) {
           if (item.image) input.push({ type: 'localImage', path: item.image })
@@ -906,6 +908,7 @@ function activate(context) {
   }
 
   function pickWorkspaceFile(cwd) {
+    /** @type {vscode.QuickPick<any>} */
     const pick = vscode.window.createQuickPick()
     pick.title = 'Reference a workspace file'
     pick.placeholder = 'Search filenames in this chat’s working directory'
@@ -1139,6 +1142,7 @@ function activate(context) {
   }
 
   async function showChatStatus(session) {
+    /** @type {{ label: string, description?: string, copy?: string }[]} */
     const rows = [{ label: 'Chat ID', description: session.thread.id, copy: session.thread.id }]
     const usage = session.tokenUsage
     if (usage) {
@@ -1399,7 +1403,7 @@ function activate(context) {
           parent,
         )
       },
-      getTreeItem: (item) => item,
+      getTreeItem: (/** @type {vscode.TreeItem} */ item) => item,
     },
   })
   view.message = filters.length ? `Session filters: ${filters.length} selected` : undefined
@@ -1508,7 +1512,7 @@ function activate(context) {
     vscode.commands.registerCommand(`${ROOT}.refresh`, () => report(() => refresh())),
     vscode.commands.registerCommand(`${ROOT}.more`, () => report(() => refresh(true))),
     vscode.window.registerWebviewPanelSerializer(VIEW, {
-      async deserializeWebviewPanel(panel, state) {
+      async deserializeWebviewPanel(panel, /** @type {any} */ state) {
         if (typeof state?.id !== 'string') return panel.dispose()
         await report(() => openSession(state.id, panel))
       },
