@@ -7,14 +7,51 @@ const prompt = byId('prompt');
 const send = byId('send');
 const cards = new Map();
 const pending = new Map();
-let submitting = false;
+const submissions = new Map();
 let loadingEarlier = false;
 let snapshot;
-let state = vscode.getState() ?? {};
-prompt.value = state.draft ?? '';
+const prior = vscode.getState() ?? {};
+let state = { id: prior.id, drafts: prior.drafts ?? (prior.id ? { [prior.id]: prior.draft ?? '' } : {}) };
+let binding;
+let pendingPastes = 0;
+const pasteNotice = byId('paste-notice');
+
+function showPasteNotice(text) {
+  pasteNotice.textContent = text;
+  pasteNotice.hidden = !text;
+}
+
+function switchThread(data) {
+  pendingPastes = 0;
+  showPasteNotice('');
+  binding = data.binding;
+  if (state.id !== data.id || !snapshot) {
+    state.id = data.id;
+    prompt.value = state.drafts[data.id] ?? '';
+    snapshot = undefined;
+    loadingEarlier = false;
+    turns.replaceChildren();
+    requests.replaceChildren();
+    cards.clear();
+    pending.clear();
+    byId('directory').textContent = '';
+    byId('title').textContent = data.id ? 'Loading chat' : 'Codex chat';
+    byId('status').textContent = '';
+    for (const id of ['empty', 'error', 'plan', 'review-plan', 'older', 'reconnect']) byId(id).hidden = true;
+    byId('attachments').replaceChildren();
+    byId('attachments').signature = undefined;
+    byId('plan').signature = undefined;
+    byId('plan-editor').planId = undefined;
+  }
+  byId('welcome').hidden = Boolean(data.id) || !document.body.classList.contains('sidebar');
+  byId('open-tab').hidden = !data.id || !document.body.classList.contains('sidebar');
+  byId('composer').hidden = !data.id;
+  vscode.setState(state);
+  updateComposer();
+}
 
 function post(type, fields = {}) {
-  vscode.postMessage({ type, ...fields });
+  vscode.postMessage({ type, binding, ...fields });
 }
 
 function element(tag, className, text) {
@@ -25,7 +62,8 @@ function element(tag, className, text) {
 }
 
 function saveDraft() {
-  state = { ...state, draft: prompt.value };
+  if (prompt.value) state.drafts[state.id] = prompt.value;
+  else delete state.drafts[state.id];
   vscode.setState(state);
 }
 
@@ -35,7 +73,7 @@ function formatMessage(body, text = '') {
     element(index % 2 ? 'pre' : 'div', index % 2 ? 'code' : 'prose', chunk.replace(/^\n|\n$/g, ''))));
 }
 
-function renderItem(item, key) {
+function renderItem(item, key, turnId) {
   let card = cards.get(key);
   const tool = !['userMessage', 'agentMessage', 'plan'].includes(item.type);
   if (!card) {
@@ -44,6 +82,21 @@ function renderItem(item, key) {
     const body = element(tool ? 'pre' : 'div', 'item-body');
     node.append(label, body);
     card = { node, label, body };
+    if (item.type === 'userMessage') {
+      const fork = element('button', 'fork', 'Fork from here');
+      fork.type = 'button';
+      fork.title = 'Open a new chat with the conversation up to this message';
+      fork.addEventListener('click', () => post('forkHere', { turnId }));
+      label.append(fork);
+      card.speaker = element('span', '', 'You');
+      label.prepend(card.speaker);
+    }
+    if (item.type === 'fileChange') {
+      card.patch = element('button', 'patch', 'Review changes in editor');
+      card.patch.type = 'button';
+      card.patch.addEventListener('click', () => post('patch', { turnId, itemId: item.id }));
+      node.append(card.patch);
+    }
     cards.set(key, card);
   }
   if (tool) {
@@ -52,7 +105,7 @@ function renderItem(item, key) {
       : item.exitCode != null && item.exitCode !== 0 ? ` · Exit ${item.exitCode}`
         : ['failed', 'declined'].includes(item.status) ? ` · ${item.status}` : '';
     card.label.textContent = name + status;
-  } else {
+  } else if (item.type !== 'userMessage') {
     card.label.textContent = { userMessage: 'You', agentMessage: 'Codex', plan: 'Plan' }[item.type];
   }
   if (card.text !== item.text) {
@@ -61,6 +114,7 @@ function renderItem(item, key) {
     else card.body.textContent = item.text ?? '';
   }
   card.body.hidden = !item.text;
+  if (card.patch) card.patch.hidden = !item.text;
   return card.node;
 }
 
@@ -112,17 +166,27 @@ function renderRequest(request) {
     accept.addEventListener('click', () => post('answer', { id: request.id, accept: true }));
     decline.addEventListener('click', () => post('answer', { id: request.id, accept: false }));
   }
+  if (request.kind === 'patch' && request.itemId) {
+    const review = element('button', '', 'Review changes');
+    review.type = 'button';
+    review.addEventListener('click', () => post('patch', { turnId: request.turnId, itemId: request.itemId }));
+    actions.append(review);
+  }
   actions.append(decline, accept);
   card.append(actions);
   return card;
 }
 
 function updateComposer() {
-  send.disabled = !snapshot?.connected || snapshot.busy || submitting || !prompt.value.trim();
+  send.disabled = !snapshot?.connected || snapshot.busy || submissions.has(state.id) || pendingPastes > 0 || (!prompt.value.trim() && !snapshot.attachments.length);
   send.textContent = snapshot?.active ? 'Steer' : 'Send';
   byId('stop').hidden = !snapshot?.active;
   byId('stop').disabled = Boolean(snapshot?.busy);
-  byId('hint').textContent = snapshot?.active ? 'Send a correction while Codex works' : 'Enter to send · Shift+Enter for a new line';
+  byId('options').disabled = !snapshot?.connected || snapshot.busy || snapshot.active;
+  byId('options').textContent = [snapshot?.mode, snapshot?.model, snapshot?.permissionProfile].filter(Boolean).join(' · ') || 'Model & mode';
+  byId('attach').disabled = !snapshot?.connected;
+  byId('hint').textContent = snapshot?.active ? 'Steer the current turn' : '';
+  send.title = 'Enter to send. Shift+Enter for a new line.';
 }
 
 function render(data) {
@@ -144,13 +208,16 @@ function render(data) {
   byId('older').hidden = !data.more;
   byId('older').disabled = data.busy;
   byId('empty').hidden = data.turns.length > 0 || data.busy || !data.connected;
+  renderPlan(data.plan);
+  reviewPlan(data);
+  renderAttachments(data.attachments);
   const used = new Set();
   const nodes = [];
   for (const turn of data.turns) {
     for (const item of turn.items) {
       const key = `${turn.id}/${item.id}`;
       used.add(key);
-      nodes.push(renderItem(item, key));
+      nodes.push(renderItem(item, key, turn.id));
     }
     if (turn.status === 'interrupted' || turn.status === 'failed') {
       nodes.push(element('div', 'turn-note', turn.error || (turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed')));
@@ -176,11 +243,115 @@ function render(data) {
   }
 }
 
+function renderPlan(plan) {
+  const region = byId('plan');
+  const signature = JSON.stringify(plan);
+  if (region.signature === signature) return;
+  region.signature = signature;
+  region.hidden = !plan?.steps?.length;
+  if (region.hidden) {
+    region.replaceChildren();
+    return;
+  }
+  const list = element('ul');
+  for (const step of plan.steps) {
+    const item = element('li', '', step.step);
+    item.dataset.status = step.status;
+    const label = { completed: 'Done', inProgress: 'In progress', pending: 'Pending' }[step.status];
+    if (label) item.append(element('span', 'step-status', label));
+    list.append(item);
+  }
+  region.replaceChildren(element('h2', '', 'Plan'));
+  if (plan.explanation) region.append(element('p', '', plan.explanation));
+  region.append(list);
+}
+
+function reviewPlan(data) {
+  const region = byId('review-plan');
+  const editor = byId('plan-editor');
+  const plan = data.turns.at(-1)?.items.findLast(item => item.type === 'plan' && item.text);
+  region.hidden = data.mode !== 'Plan' || !plan || data.active;
+  byId('approve-plan').disabled = data.busy;
+  if (region.hidden || editor.planId === plan.id) return;
+  region.open = false;
+  editor.planId = plan.id;
+  editor.value = plan.text;
+}
+
+function renderAttachments(attachments) {
+  const region = byId('attachments');
+  const signature = JSON.stringify(attachments);
+  if (region.signature === signature) return;
+  region.signature = signature;
+  region.replaceChildren(...attachments.map(item => {
+    const button = element('button', 'attachment', `${item.label} ×`);
+    button.type = 'button';
+    button.title = `Remove ${item.label}`;
+    button.addEventListener('click', () => post('removeContext', { id: item.id }));
+    return button;
+  }));
+}
+
+function addPastedImages(event, transfer) {
+  if (!transfer) return;
+  const files = [...transfer.files];
+  const items = [...transfer.items];
+  let images = files.filter(file => file.type.startsWith('image/'));
+  if (!images.length) {
+    images = items.filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+      .map(item => item.getAsFile()).filter(Boolean);
+  }
+  if (!images.length) return;
+  event.preventDefault();
+  showPasteNotice('');
+  const currentBinding = binding;
+  if (images.length > 4) showPasteNotice('Up to four images per message can be pasted or dropped.');
+  for (const image of images.slice(0, 4)) {
+    if (image.size > Number(prompt.dataset.imageLimit)) {
+      showPasteNotice('Pasted images must be 10 MiB or smaller.');
+      continue;
+    }
+    if (pendingPastes >= 4) break;
+    pendingPastes++;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (binding === currentBinding) post('pasteImage', { url: reader.result });
+    };
+    reader.onerror = () => {
+      if (binding !== currentBinding) return;
+      pendingPastes--;
+      showPasteNotice('Could not read the pasted image.');
+      updateComposer();
+    };
+    reader.readAsDataURL(image);
+  }
+  updateComposer();
+}
+
+prompt.addEventListener('paste', event => addPastedImages(event, event.clipboardData));
+byId('composer').addEventListener('dragover', event => {
+  if ([...(event.dataTransfer?.items ?? [])].some(item => item.kind === 'file' && item.type.startsWith('image/'))) {
+    event.preventDefault();
+  }
+});
+byId('composer').addEventListener('drop', event => addPastedImages(event, event.dataTransfer));
+
 prompt.addEventListener('input', () => {
   saveDraft();
   updateComposer();
 });
 prompt.addEventListener('keydown', event => {
+  if (event.key === '/' && !event.isComposing && !prompt.value && snapshot?.connected) {
+    event.preventDefault();
+    post('slash');
+    return;
+  }
+  if (event.key === '@' && !event.isComposing && snapshot?.connected &&
+      (prompt.selectionStart === 0 || /\s/.test(prompt.value[prompt.selectionStart - 1]))) {
+    event.preventDefault();
+    post('context', { fileOnly: true });
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     byId('composer').requestSubmit();
@@ -189,11 +360,19 @@ prompt.addEventListener('keydown', event => {
 byId('composer').addEventListener('submit', event => {
   event.preventDefault();
   if (send.disabled) return;
-  submitting = true;
+  const requestId = crypto.randomUUID();
+  submissions.set(state.id, requestId);
   updateComposer();
   timeline.scrollTop = timeline.scrollHeight;
-  post('send', { text: prompt.value });
+  post('send', { requestId, text: prompt.value, attachments: snapshot.attachments.map(item => item.id) });
 });
+byId('start').addEventListener('click', () => post('new'));
+byId('resume').addEventListener('click', () => post('find'));
+byId('open-tab').addEventListener('click', () => post('openTab'));
+byId('slash').addEventListener('click', () => post('slash'));
+byId('approve-plan').addEventListener('click', () => post('approvePlan', { text: byId('plan-editor').value }));
+byId('attach').addEventListener('click', () => post('context'));
+byId('options').addEventListener('click', () => post('configure'));
 byId('stop').addEventListener('click', () => post('stop'));
 byId('reconnect').addEventListener('click', () => post('reconnect'));
 byId('older').addEventListener('click', () => {
@@ -202,17 +381,23 @@ byId('older').addEventListener('click', () => {
 });
 window.addEventListener('message', event => {
   const data = event.data;
-  if (data.type === 'snapshot') render(data);
-  if (data.type === 'thread') {
-    state = { ...state, id: data.id };
+  if (data.type === 'thread') return switchThread(data);
+  if (data.type === 'focus' && data.binding === binding) prompt.focus();
+  if (data.type === 'snapshot' && data.binding === binding) render(data);
+  if (data.type === 'pasteResult' && data.binding === binding) {
+    pendingPastes = Math.max(0, pendingPastes - 1);
+    if (data.error) showPasteNotice(data.error);
+    updateComposer();
+  }
+  if (data.type !== 'sent' && data.type !== 'sendFailed') return;
+  if (submissions.get(data.id) !== data.requestId) return;
+  submissions.delete(data.id);
+  if (data.type === 'sent' && state.drafts[data.id] === data.text) {
+    delete state.drafts[data.id];
     vscode.setState(state);
   }
-  if (data.type === 'sent' || data.type === 'sendFailed') {
-    submitting = false;
-    if (data.type === 'sent' && prompt.value === data.text) {
-      prompt.value = '';
-      saveDraft();
-    }
+  if (data.id === state.id) {
+    if (data.type === 'sent' && prompt.value === data.text) prompt.value = '';
     updateComposer();
   }
 });

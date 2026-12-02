@@ -18,7 +18,7 @@ function itemView(item) {
       return { ...view, label: item.command, text: item.aggregatedOutput?.slice(-MAX_OUTPUT) ?? '', exitCode: item.exitCode };
     case 'fileChange':
       return { ...view, label: item.changes.map(change => change.path).join(', '),
-        text: item.changes.map(change => change.diff).join('\n').slice(0, MAX_OUTPUT) };
+        text: item.changes.map(change => change.diff).join('\n').slice(0, MAX_OUTPUT), changes: item.changes };
     case 'mcpToolCall':
       return { ...view, label: `${item.server} · ${item.tool}`, text: item.error?.message ?? '' };
     case 'dynamicToolCall':
@@ -33,6 +33,7 @@ class Session {
     this.thread = thread;
     this.turns = new Map();
     this.approvals = new Map();
+    this.attachments = new Map();
   }
 
   mergeTurns(turns, { history = false, prepend = false } = {}) {
@@ -66,6 +67,7 @@ class Session {
     switch (method) {
       case 'turn/started':
         this.activeTurn = turn.id;
+        this.plan = undefined;
         this.error = undefined;
         this.mergeTurns([turn]);
         return true;
@@ -97,6 +99,9 @@ class Session {
         items.set(itemId, view);
         return true;
       }
+      case 'turn/plan/updated':
+        this.plan = { explanation: params.explanation, steps: params.plan };
+        return true;
       case 'error':
         if (params.willRetry) return false;
         this.error = params.error.message;
@@ -117,8 +122,15 @@ class Session {
       busy: Boolean(this.busy),
       more: Boolean(this.cursor),
       error: this.error,
+      mode: this.mode === 'plan' ? 'Plan' : undefined,
+      model: this.model,
+      permissionProfile: this.permissionProfile,
+      plan: this.plan,
+      attachments: [...this.attachments].map(([id, item]) => ({ id, label: item.label })),
       approvals: [...this.approvals.values()],
-      turns: [...this.turns.values()].map(turn => ({ ...turn, items: [...turn.items.values()] })),
+      turns: [...this.turns.values()].map(turn => ({
+        ...turn, items: [...turn.items.values()].map(({ changes, ...item }) => item),
+      })),
     };
   }
 }

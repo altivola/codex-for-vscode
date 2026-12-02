@@ -34,3 +34,19 @@ test('live command output stays available and turn completion clears approvals',
   assert.deepEqual(snapshot.approvals, []);
   assert.equal(snapshot.turns[0].items[0].text, '/workspace\n');
 });
+
+test('parallel chats keep turns, plan steps, and context separate', () => {
+  const sidebar = new Session({ id: 'sidebar', name: 'Sidebar', cwd: '/sidebar' });
+  const tab = new Session({ id: 'tab', name: 'Editor tab', cwd: '/tab' });
+  sidebar.receive('turn/started', { turn: { id: 'one', status: 'inProgress' } });
+  tab.receive('turn/started', { turn: { id: 'two', status: 'inProgress' } });
+  sidebar.receive('turn/plan/updated', { explanation: 'Explore', plan: [{ step: 'Read the files', status: 'inProgress' }] });
+  sidebar.attachments.set('file', { label: 'README.md', text: 'File: /sidebar/README.md' });
+  tab.receive('turn/completed', { turn: { id: 'two', status: 'completed' } });
+  assert.equal(sidebar.snapshot().active, true);
+  assert.equal(tab.snapshot().active, false);
+  assert.equal(sidebar.snapshot().plan.steps[0].step, 'Read the files');
+  assert.equal(tab.snapshot().plan, undefined);
+  assert.deepEqual(sidebar.snapshot().attachments, [{ id: 'file', label: 'README.md' }]);
+  assert.deepEqual(tab.snapshot().attachments, []);
+});

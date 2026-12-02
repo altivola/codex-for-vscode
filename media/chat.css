@@ -59,3 +59,34 @@ textarea:focus-visible { outline: none; }
 .primary, #send { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border-color: transparent; min-width: 54px; }
 .primary:not(:disabled):hover, #send:not(:disabled):hover { background: var(--vscode-button-hoverBackground); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#open-tab { flex: none; }
+.welcome { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-block: 22px; }
+.actions { flex-wrap: wrap; gap: 5px; }
+#options { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachments { display: flex; flex-wrap: wrap; gap: 4px; padding-inline: 8px; }
+.attachments:empty { display: none; }
+.attachment { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.patch { margin: 5px 8px; }
+#plan { margin-block: 0 14px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 6px; }
+#plan h2 { margin: 0; font-size: 13px; }
+#plan p { margin-block: 6px; }
+#plan ul { margin-block: 6px 0; padding-inline-start: 19px; }
+#plan li { margin-block: 4px; }
+.step-status { margin-inline-start: 7px; color: var(--muted); font-size: 11px; }
+.sidebar .session-header { padding: 6px 8px; gap: 5px; }
+.sidebar .mark { display: none; }
+.sidebar #status { font-size: 10px; padding: 2px 4px; }
+.sidebar #open-tab { padding: 1px 5px; }
+.sidebar .conversation, .sidebar .bottom { padding-inline: 8px; }
+.sidebar .conversation { padding-block-start: 12px; }
+.sidebar #hint { display: none; }
+.sidebar #attach { margin-right: auto; }
+.sidebar .agentMessage, .sidebar .plan { padding-inline: 2px; }
+.sidebar .tool { margin-inline-start: 0; }
+.userMessage .item-label { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.fork { padding: 1px 4px; font-size: 10px; font-weight: 400; }
+
+#paste-notice { margin-bottom: 6px; color: var(--vscode-editorWarning-foreground); overflow-wrap: anywhere; }
+#review-plan { margin-bottom: 16px; padding: 8px; border: 1px solid var(--edge); border-radius: 6px; }
+#review-plan summary { cursor: pointer; }
+#plan-editor { margin-block: 8px; border: 1px solid var(--edge); background: var(--surface); }
