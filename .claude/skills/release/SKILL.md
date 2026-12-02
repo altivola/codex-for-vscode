@@ -19,10 +19,10 @@ The user often leaves while this runs. Keep going without asking, except for the
 ## 2. Check
 
 ```sh
-npm test
-for f in src/*.js media/*.js scripts/*.cjs; do node --check "$f"; done
-git diff --check
+npm run check   # Biome lint and format, tsc type check (checkJs), node tests. Same as CI.
 ```
+
+`npm run format` fixes formatting and safe lint issues. Fix type errors with a JSDoc type, never by turning checks off.
 
 ## 3. Smoke test in an isolated VS Code (never on real chats)
 
@@ -57,6 +57,8 @@ FIXTURE_DIR=$D env -u ELECTRON_RUN_AS_NODE '/Applications/Visual Studio Code.app
 git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin HEAD:main
 ```
 
+Then watch CI for the pushed SHA: `gh run watch -R altivola/codex-for-vscode --exit-status $(gh run list -R altivola/codex-for-vscode -L 1 --json databaseId -q '.[0].databaseId')`. Fix and push again if it fails.
+
 ## 5. Package and GitHub release
 
 - `npm run package` from the committed tree, then check the contents: only `extension/src`, `extension/media`, readme, license, package.json and `node_modules/` of runtime deps (markdown-it). If anything else shows up, fix `.vscodeignore`.
@@ -65,12 +67,15 @@ git -c credential.helper= -c credential.helper='!gh auth git-credential' push or
 unzip -l codex-for-vscode-<version>.vsix | awk '{print $4}' | grep -v node_modules/
 ```
 
-- Release with notes in the same style as earlier ones (`gh release view v0.6.0 -R altivola/codex-for-vscode`). `--target` needs the full SHA, not a short one:
+- Write the notes in `release-notes.md` (same style as `gh release view v0.6.0 -R altivola/codex-for-vscode`) and commit it with the version bump. Then push a tag; CI checks that the tag matches `package.json`, builds the VSIX and creates the GitHub release:
 
 ```sh
-gh release create v<version> codex-for-vscode-<version>.vsix -R altivola/codex-for-vscode \
-  --target "$(git rev-parse HEAD)" --title "Codex for VS Code by Altivola v<version>" --notes-file -
+git tag v<version> && git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin v<version>
+gh run watch -R altivola/codex-for-vscode --exit-status <run id of the tag>
+gh release download v<version> -R altivola/codex-for-vscode -p '*.vsix' -D /private/tmp/altivola-release
 ```
+
+- Use the VSIX from the release for steps 6 and 7, so the user and the Marketplace get the exact file CI built.
 
 ## 6. Update the user's VS Code
 

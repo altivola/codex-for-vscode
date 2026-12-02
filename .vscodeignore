@@ -6,3 +6,12 @@ test/**
 .claude/**
 .agents/**
 scripts/**
+types/**
+tsconfig.json
+biome.json
+.github/**
+release-notes.md
+CONTRIBUTING.md
+SECURITY.md
+CLAUDE.md
+renovate.json

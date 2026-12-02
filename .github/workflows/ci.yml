@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Lint and format
+        run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Package the VSIX
+        run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: '*.vsix'
+
+  # A tag like v0.6.1 publishes a GitHub release with the VSIX.
+  # The Marketplace upload is still done by hand (see .claude/skills/release).
+  release:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - name: Tag matches package.json version
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=release-notes.md
+          if [ ! -s "$notes" ]; then echo "Codex for VS Code by Altivola $GITHUB_REF_NAME" > "$notes"; fi
+          gh release create "$GITHUB_REF_NAME" ./*.vsix --title "Codex for VS Code by Altivola $GITHUB_REF_NAME" --notes-file "$notes" --verify-tag
