@@ -3,3 +3,6 @@
 .agent-handoff.md
 test/**
 *.vsix
+.claude/**
+.agents/**
+scripts/**
