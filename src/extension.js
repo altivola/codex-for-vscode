@@ -6,7 +6,12 @@ const { randomBytes } = require('node:crypto');
 const { AppServer } = require('./rpc');
 const { Session, title } = require('./session');
 const { imageInput, MAX_PASTED_IMAGE_BYTES } = require('./images');
-const { showMcp, showPlugins, showUsage } = require('./actions');
+const { showMcp, showPlugins } = require('./actions');
+const { pickHistory, pickOccurrence } = require('./history');
+const { importClaudeChats } = require('./import-chats');
+const { showUsage, updateUsageBar, showAccountSummary } = require('./usage');
+const { listGroups, manageGroups } = require('./session-groups');
+const { pickSessionFilters, sessionItems } = require('./session-tree');
 const { patchSides } = require('./diffs');
 
 const VIEW = 'codexForVscode.chat';
@@ -47,7 +52,9 @@ function defaultCwd() {
 
 function attachPanel(panel, context, inSidebar = false) {
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
-  panel.webview.options = { enableScripts: true, localResourceRoots: [media] };
+  const markdown = vscode.Uri.file(require.resolve('markdown-it/browser'));
+  const markdownRoot = vscode.Uri.joinPath(markdown, '..');
+  panel.webview.options = { enableScripts: true, localResourceRoots: [media, markdownRoot] };
   const url = name => panel.webview.asWebviewUri(vscode.Uri.joinPath(media, name));
   const source = panel.webview.cspSource;
   const nonce = randomBytes(16).toString('base64');
@@ -66,6 +73,7 @@ function attachPanel(panel, context, inSidebar = false) {
     <span class="mark" aria-hidden="true">&gt;_</span>
     <div class="workspace"><h1 id="title">New session</h1><span id="directory"></span></div>
   </div>
+  <button type="button" id="history" title="Find a saved chat" aria-label="Find a saved chat">History</button>
   <span id="status" role="status"></span>
   <button type="button" id="open-tab" hidden title="Open this conversation in an editor tab" aria-label="Open in Editor Tab">↗</button>
 </header>
@@ -96,17 +104,20 @@ function attachPanel(panel, context, inSidebar = false) {
       <textarea id="prompt" rows="2" data-image-limit="${MAX_PASTED_IMAGE_BYTES}" placeholder="Message Codex"></textarea>
       <div id="attachments" class="attachments"></div>
       <div class="actions">
-        <button type="button" id="attach" title="Add files, images, or editor selection. You can also paste images here.">+ Context</button>
-        <button type="button" id="options" title="Choose model, reasoning, and mode">Model &amp; mode</button>
-        <button type="button" id="slash" aria-label="Chat commands" title="Chat commands">/</button>
+        <button type="button" id="attach" class="tool-button" aria-label="Add context" title="Add files, images, or editor selection">+</button>
+        <button type="button" id="slash" class="tool-button" aria-label="Chat commands" title="Chat commands">/</button>
+        <button type="button" id="context-usage" class="tool-button" aria-label="Chat status and context usage" title="Chat status and context usage">◷</button>
+        <button type="button" id="options" title="Choose model and reasoning">Model</button>
         <span id="hint"></span>
+        <button type="button" id="permission" title="Change chat mode or permissions">Default</button>
         <button type="button" id="reconnect" hidden>Reconnect</button>
         <button type="button" id="stop" hidden>Stop</button>
-        <button type="submit" id="send" disabled>Send</button>
+        <button type="submit" id="send" aria-label="Send message" disabled>↑</button>
       </div>
     </form>
   </div>
 </footer>
+<script nonce="${nonce}" src="${panel.webview.asWebviewUri(markdown)}"></script>
 <script nonce="${nonce}" src="${url('chat.js')}"></script>
 </body>
 </html>`;
@@ -120,9 +131,22 @@ function activate(context) {
   status.tooltip = 'Open Altivola Codex chat';
   status.command = `${ROOT}.focus`;
   status.show();
+  const usageBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 49);
+  usageBar.command = `${ROOT}.usage`;
+  updateUsageBar(usageBar);
+  usageBar.show();
   const sessions = new Map();
   let server;
+  let accountView;
+  let account;
+  let limits;
+  let usageReady = false;
+  let usageRevision = 0;
+  let accountRevision = 0;
   let threads = [];
+  let groups = [];
+  let filters = context.workspaceState.get('sessionFilters', []);
+  const unread = new Set(context.workspaceState.get('unreadSessions', []));
   let cursor;
   let loaded = false;
   let listVersion = 0;
@@ -134,11 +158,29 @@ function activate(context) {
   let lastChat;
   let sidebarFocus = false;
   const patches = new Map();
+  const closedTabs = [];
+  let importing = false;
+
+  function markUnread(id, value) {
+    if (value === unread.has(id)) return;
+    if (value) unread.add(id);
+    else unread.delete(id);
+    void context.workspaceState.update('unreadSessions', [...unread]).then(undefined, logError);
+    change.fire();
+  }
+
+  function focusSession(session) {
+    lastChat = session;
+    markUnread(session.thread.id, false);
+    if (filters.includes('active')) change.fire();
+  }
 
   function sendBinding(target, session) {
     target.session = session;
+    target.reveal = undefined;
     target.binding = randomBytes(12).toString('hex');
-    void target.webview.postMessage({ type: 'thread', id: session?.thread.id, binding: target.binding });
+    void target.webview.postMessage({ type: 'thread', id: session?.thread.id, binding: target.binding, quote: session?.quote });
+    if (session) session.quote = undefined;
     if (session) {
       publish(session);
       if (target.focus) {
@@ -151,7 +193,13 @@ function activate(context) {
   function publishTo(target, session) {
     if (!target?.ready || target.session !== session) return;
     void target.webview.postMessage({ type: 'snapshot', binding: target.binding, ...session.snapshot(),
-      connected: Boolean(server && !server.closed) });
+      connected: Boolean(server && !server.closed),
+      focusShortcut: process.platform === 'darwin' ? '⌘⌥C' : 'Ctrl+Alt+C',
+      useCtrlEnterToSend: vscode.workspace.getConfiguration(ROOT).get('useCtrlEnterToSend', false) });
+    if (target.reveal) {
+      void target.webview.postMessage({ type: 'reveal', binding: target.binding, ...target.reveal });
+      target.reveal = undefined;
+    }
   }
 
   function publish(session) {
@@ -164,6 +212,11 @@ function activate(context) {
     }, 35);
   }
 
+  function publishAccount() {
+    updateUsageBar(usageBar, limits);
+    if (accountView) showAccountSummary(accountView.webview, context.extensionUri, account, limits, usageReady);
+  }
+
   function connect() {
     if (server && !server.closed) return server;
     const rpc = new AppServer(executable(), { cwd: os.homedir() });
@@ -173,6 +226,10 @@ function activate(context) {
       output.appendLine(error.message);
       if (server !== rpc) return;
       server = undefined;
+      account = undefined;
+      limits = undefined;
+      usageReady = true;
+      publishAccount();
       for (const session of sessions.values()) {
         session.resumed = false;
         session.activeTurn = undefined;
@@ -213,6 +270,20 @@ function activate(context) {
         .then(choice => { if (choice) return openSession(session.thread.id); });
     });
     rpc.on('notification', ({ method, params }) => {
+      if (method === 'account/rateLimits/updated' && (!params.rateLimits.limitId || params.rateLimits.limitId === 'codex')) {
+        usageRevision++;
+        limits = params.rateLimits;
+        usageReady = true;
+        publishAccount();
+      }
+      if (method === 'account/updated') {
+        account = undefined;
+        limits = undefined;
+        usageReady = false;
+        usageRevision++;
+        publishAccount();
+        void refreshUsage(rpc);
+      }
       const session = sessions.get(params?.threadId ?? params?.thread?.id);
       if (method === 'thread/name/updated' && session) {
         session.thread.name = params.threadName;
@@ -220,13 +291,40 @@ function activate(context) {
         change.fire();
       }
       if (session?.receive(method, params)) publish(session);
+      if (session && method === 'turn/completed' && !session.panel?.active &&
+          !(sidebar?.view.visible && sidebar.session === session)) markUnread(session.thread.id, true);
+      if (method === 'thread/deleted' && params?.threadId) forgetSession(params.threadId);
+      if (method === 'thread/status/changed') {
+        if (session) session.thread.status = params.status;
+        const stored = threads.find(thread => thread.id === params.threadId);
+        if (stored) stored.status = params.status;
+        change.fire();
+      }
       if (method === 'turn/started' || method === 'turn/completed' || method === 'serverRequest/resolved') change.fire();
-      if (method === 'turn/completed' || method === 'thread/name/updated') {
+      if (method === 'turn/completed' || method === 'thread/name/updated' || method === 'thread/section/changed' || method === 'thread/deleted') {
         clearTimeout(refreshTimer);
         refreshTimer = setTimeout(() => void refresh().catch(logError), 250);
       }
     });
+    void rpc.ready.then(() => refreshUsage(rpc)).catch(logError);
     return rpc;
+  }
+
+  async function refreshUsage(rpc) {
+    const accountRequest = ++accountRevision;
+    const rateRequest = ++usageRevision;
+    const [identity, rate] = await Promise.allSettled([
+      rpc.request('account/read', { refreshToken: false }),
+      rpc.request('account/rateLimits/read', {}),
+    ]);
+    if (server !== rpc || accountRequest !== accountRevision) return;
+    if (identity.status === 'fulfilled') account = identity.value.account;
+    else logError(identity.reason);
+    if (rate.status === 'fulfilled' && rateRequest === usageRevision) {
+      limits = rate.value.rateLimitsByLimitId?.codex ?? rate.value.rateLimits;
+    } else if (rate.status === 'rejected') logError(rate.reason);
+    usageReady = true;
+    publishAccount();
   }
 
   async function request(method, params, timeout) {
@@ -246,10 +344,15 @@ function activate(context) {
 
   async function refresh(more = false) {
     const version = ++listVersion;
-    const response = await request('thread/list', {
-      limit: 50, cursor: more ? cursor : undefined, ...THREAD_FILTER,
-    });
+    const [response, availableGroups] = await Promise.all([
+      request('thread/list', { limit: 50, cursor: more ? cursor : undefined, ...THREAD_FILTER }),
+      more ? groups : listGroups(request).catch(error => {
+        logError(error);
+        return groups;
+      }),
+    ]);
     if (version !== listVersion) return;
+    groups = availableGroups;
     const drafts = [...sessions.values()].filter(session => !session.turns.size && session.historyLoaded).map(session => session.thread);
     const known = more ? threads : drafts;
     threads = [...new Map([...known, ...response.data].map(thread => [thread.id, thread])).values()];
@@ -305,6 +408,8 @@ function activate(context) {
       focusTarget(session.editor);
       return;
     }
+    const previous = closedTabs.indexOf(session.thread.id);
+    if (previous !== -1) closedTabs.splice(previous, 1);
     const panel = restoredPanel ?? vscode.window.createWebviewPanel(VIEW, title(session.thread), vscode.ViewColumn.Active, {
       retainContextWhenHidden: true,
     });
@@ -314,21 +419,26 @@ function activate(context) {
     const target = bindWebview(panel, session);
     session.editor = target;
     target.focus = !restoredPanel;
-    if (!restoredPanel) lastChat = session;
+    if (panel.active) focusSession(session);
     const viewState = panel.onDidChangeViewState(({ webviewPanel }) => {
-      if (webviewPanel.active) lastChat = session;
+      if (webviewPanel.active) focusSession(session);
     });
     panel.onDidDispose(() => {
       viewState.dispose();
       target.messages.dispose();
       session.panel = undefined;
       session.editor = undefined;
+      change.fire();
+      if (!session.archiving) {
+        closedTabs.push(session.thread.id);
+        if (closedTabs.length > 30) closedTabs.shift();
+      }
     });
     if (!session.historyLoaded) void loadHistory(session);
   }
 
   function bindWebview(view, session, inSidebar = false) {
-    const target = { webview: view.webview, session, ready: false, inSidebar };
+    const target = { view, webview: view.webview, session, ready: false, inSidebar };
     target.messages = target.webview.onDidReceiveMessage(async message => {
       if (!message || typeof message !== 'object') return;
       if (message.type === 'ready') {
@@ -338,13 +448,26 @@ function activate(context) {
       }
       if (message.binding !== target.binding) return;
       const current = target.session;
-      if (current) lastChat = current;
+      if (current) focusSession(current);
       if (message.type === 'new' && inSidebar) return report(() => newSession(true));
-      if (message.type === 'find' && inSidebar) return report(() => findSession(true));
+      if (message.type === 'find') return report(() => findSession(inSidebar));
       if (!current) return;
       if (message.type === 'openTab' && inSidebar) return showPanel(current);
-      if (message.type === 'configure') return report(() => configure(current));
-      if (message.type === 'slash') return report(() => showSlashCommands(current, inSidebar));
+      if (message.type === 'copyReply' && typeof message.turnId === 'string' && typeof message.itemId === 'string') {
+        const item = current.turns.get(message.turnId)?.items.get(message.itemId);
+        if (item?.type === 'agentMessage' && typeof item.text === 'string') return report(() => vscode.env.clipboard.writeText(item.text));
+      }
+      if (message.type === 'openChatFile' && typeof message.link === 'string') {
+        return report(() => openChatFile(current, message.link));
+      }
+      if (message.type === 'branchReply' && typeof message.turnId === 'string') {
+        return report(() => branchReply(current, message.turnId, message.quote));
+      }
+      if (message.type === 'configure') return report(() => configure(current, 'model'));
+      if (message.type === 'permissions') return report(() => configure(current, 'permissionsMenu'));
+      if (message.type === 'status') return report(() => showChatStatus(current));
+      if (message.type === 'leaveComposer') return report(leaveComposer);
+      if (message.type === 'slash') return report(() => showSlashCommands(current, target));
       if (message.type === 'approvePlan') return run(current, () => approvePlan(current, message.text));
       if (message.type === 'pasteImage') {
         let error;
@@ -407,18 +530,21 @@ function activate(context) {
     session.mode = 'default';
   }
 
+  async function resumeSession(session) {
+    if (session.resumed) return;
+    const response = await request('thread/resume', { threadId: session.thread.id, excludeTurns: true });
+    session.thread = response.thread;
+    applyRuntimeDefaults(session, response);
+    session.resumed = true;
+  }
+
   async function sendTurn(session, input, mode = session.mode) {
     const threadId = session.thread.id;
     if (session.activeTurn) {
       await request('turn/steer', { threadId, expectedTurnId: session.activeTurn, input });
       return;
     }
-    if (!session.resumed) {
-      const { thread, model } = await request('thread/resume', { threadId, excludeTurns: true });
-      session.thread = thread;
-      session.defaultModel = model;
-      session.resumed = true;
-    }
+    await resumeSession(session);
     const params = { threadId, input, permissions: session.permissionProfile };
     if (mode) {
       params.collaborationMode = { mode, settings: {
@@ -434,14 +560,22 @@ function activate(context) {
     if (turn && !session.turns.has(turn.id)) session.receive('turn/started', { turn });
   }
 
-  async function configure(session) {
+  function applyRuntimeDefaults(session, response) {
+    session.defaultModel = response.model;
+    session.defaultEffort = response.reasoningEffort;
+    session.defaultPermissionProfile = response.activePermissionProfile?.id;
+  }
+
+  async function configure(session, selection) {
     if (session.activeTurn || session.busy) return;
     const choices = [
       { label: 'Mode', id: 'mode', description: session.mode === 'plan' ? 'Plan' : 'Default' },
       { label: 'Model and reasoning', id: 'model', description: session.model ?? session.defaultModel },
       { label: 'Permissions', id: 'permissions', description: session.permissionProfile ?? 'Codex configuration' },
     ];
-    const choice = await vscode.window.showQuickPick(choices, { title: 'Codex chat options' });
+    const choice = selection === 'model' ? { id: selection }
+      : await vscode.window.showQuickPick(selection === 'permissionsMenu' ? choices.filter(item => item.id !== 'model') : choices,
+        { title: selection === 'permissionsMenu' ? 'Mode and permissions' : 'Codex chat options' });
     if (!choice) return;
     if (choice.id === 'mode') {
       const { data } = await request('collaborationMode/list', {});
@@ -470,6 +604,7 @@ function activate(context) {
       })), { title: 'Reasoning effort' }) : undefined;
       if (!session.activeTurn && !session.busy) {
         session.model = selected.model.model;
+        session.modelDisplayName = selected.model.displayName;
         session.effort = reasoning?.effort ?? selected.model.defaultReasoningEffort;
       }
     }
@@ -498,16 +633,25 @@ function activate(context) {
     return editorAttachment(editor, selection).text;
   }
 
-  async function showSlashCommands(session, inSidebar) {
+  async function showSlashCommands(session, target) {
+    const { inSidebar } = target;
     const options = [
       ['/new', 'Start a new chat', () => newSession(inSidebar)],
       ['/resume', 'Find a saved chat', () => findSession(inSidebar)],
+      ['/find', 'Find a message in this chat', () => findInChat(session, target)],
       ['/model', 'Set the model, reasoning, or permissions', () => configure(session)],
-      ['/usage', 'See Codex usage and reset times', () => showUsage(request)],
+      ['/status', 'See chat ID and context usage', () => showChatStatus(session)],
+      ['/copy', 'Copy the latest Codex reply', () => copyLatestReply(session)],
+      ['/usage', 'See Codex usage and reset times', () => openUsage(session)],
+      ['/import', 'Import selected Claude Code chats', importChats],
       ['/mcp', 'Inspect tools and reload MCP servers', () => showMcp(request, session)],
       ['/plugins', 'Browse or manage Codex plugins', () => showPlugins(request, session.thread.cwd)],
       ['/terminal', 'Open Codex in the integrated terminal', () => openTerminal(session.thread.cwd)],
     ];
+    if (!session.activeTurn) options.push(['/review', 'Review a change without editing files', () => reviewChanges(session)]);
+    if (!session.activeTurn && session.turns.size) {
+      options.push(['/fork', 'Branch the current chat into a new tab', () => forkSession(session)]);
+    }
     if (!session.activeTurn && session.resumed && session.turns.size) {
       options.push(['/compact', 'Compact this conversation', () => run(session,
         () => request('thread/compact/start', { threadId: session.thread.id }))]);
@@ -515,6 +659,47 @@ function activate(context) {
     const selected = await vscode.window.showQuickPick(options.map(([label, description, action]) => ({ label, description, action })),
       { title: 'Codex chat commands', matchOnDescription: true });
     if (selected) await selected.action();
+  }
+
+  async function findInChat(session, target) {
+    if (session.busy) return;
+    const occurrence = await pickOccurrence(request, session.thread.id);
+    if (!occurrence || target.session !== session) return;
+    if (!session.historyLoaded) await loadHistory(session);
+    const loaded = await run(session, async () => {
+      while (session.cursor && !session.turns.get(occurrence.turnId)?.items.has(occurrence.itemId)) await older(session);
+    });
+    if (!loaded || target.session !== session) return;
+    if (!session.turns.get(occurrence.turnId)?.items.has(occurrence.itemId)) {
+      void vscode.window.showInformationMessage('The matching message is no longer available.');
+      return;
+    }
+    target.reveal = { turnId: occurrence.turnId, itemId: occurrence.itemId };
+    publish(session);
+  }
+
+  async function reviewChanges(session) {
+    const picked = await vscode.window.showQuickPick([
+      { label: 'Review uncommitted changes', type: 'uncommittedChanges' },
+      { label: 'Review changes against a branch', type: 'baseBranch' },
+      { label: 'Review a specific commit', type: 'commit' },
+      { label: 'Review with custom instructions', type: 'custom' },
+    ], { title: 'Codex review' });
+    if (!picked) return;
+    let target = { type: picked.type };
+    if (picked.type !== 'uncommittedChanges') {
+      const prompt = { baseBranch: 'Base branch', commit: 'Commit SHA', custom: 'Review instructions' }[picked.type];
+      const value = (await vscode.window.showInputBox({ title: picked.label, prompt }))?.trim();
+      if (!value) return;
+      const field = { baseBranch: 'branch', commit: 'sha', custom: 'instructions' }[picked.type];
+      target = { ...target, [field]: value };
+    }
+    if (session.activeTurn) return;
+    await run(session, async () => {
+      await resumeSession(session);
+      const { turn } = await request('review/start', { threadId: session.thread.id, target, delivery: 'inline' });
+      if (turn && !session.turns.has(turn.id)) session.receive('turn/started', { turn });
+    });
   }
 
   function openTerminal(cwd = defaultCwd()) {
@@ -528,15 +713,41 @@ function activate(context) {
     else target.focus = true;
   }
 
+  async function leaveComposer() {
+    if (lastEditor && !lastEditor.document.isClosed) {
+      await vscode.window.showTextDocument(lastEditor.document, {
+        viewColumn: lastEditor.viewColumn, preserveFocus: false, selection: lastEditor.selection,
+      });
+    } else await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+  }
+
+  async function toggleChatFocus() {
+    if (vscode.workspace.getConfiguration(ROOT).get('useTerminal', false)) {
+      openTerminal();
+      return;
+    }
+    const target = lastChat?.panel?.active ? lastChat.editor
+      : sidebar?.view.visible && sidebar.session === lastChat ? sidebar : undefined;
+    if (target?.ready) {
+      void target.webview.postMessage({ type: 'toggleFocus', binding: target.binding });
+      return;
+    }
+    await focusChat();
+  }
+
   async function focusChat() {
     if (vscode.workspace.getConfiguration(ROOT).get('preferredLocation') === 'sidebar') {
       if (sidebar?.session) {
         await vscode.commands.executeCommand(`${SIDEBAR}.focus`);
+        if (sidebar?.session) focusSession(sidebar.session);
         focusTarget(sidebar);
       } else {
         sidebarFocus = true;
         await vscode.commands.executeCommand(`${SIDEBAR}.focus`);
-        if (sidebar?.session) focusTarget(sidebar);
+        if (sidebar?.session) {
+          focusSession(sidebar.session);
+          focusTarget(sidebar);
+        }
         else if (!sidebarId) await newSession(true);
       }
     } else if (lastChat?.panel) {
@@ -684,6 +895,7 @@ function activate(context) {
   async function getSession(id) {
     if (!sessions.has(id)) {
       const { thread } = await request('thread/read', { threadId: id });
+      if (!thread?.id) throw new Error('This saved chat is unavailable.');
       if (!sessions.has(id)) sessions.set(id, new Session(thread));
     }
     return sessions.get(id);
@@ -707,16 +919,19 @@ function activate(context) {
     sidebar.focus = Boolean(session);
     sidebarFocus = false;
     sendBinding(sidebar, session);
+    if (session) focusSession(session);
     if (session && !session.historyLoaded) void loadHistory(session);
+    change.fire();
   }
 
   async function newSession(inSidebar = false) {
     const editor = vscode.window.activeTextEditor ?? lastEditor;
     const cwd = (editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath) ?? defaultCwd();
-    const { thread, model } = await request('thread/start', { cwd });
+    const response = await request('thread/start', { cwd });
+    const { thread } = response;
     const session = new Session(thread);
     session.resumed = true;
-    session.defaultModel = model;
+    applyRuntimeDefaults(session, response);
     session.historyLoaded = true;
     sessions.set(thread.id, session);
     threads.unshift(thread);
@@ -725,24 +940,144 @@ function activate(context) {
     else showPanel(session);
   }
 
+  function searchHistory(archived, selectForDeletion = false) {
+    return pickHistory(async (query, cursor, isArchived) => {
+      const params = { ...THREAD_FILTER, limit: 50, archived: isArchived, cursor };
+      if (query) {
+        try {
+          return await request('thread/search', { ...params, searchTerm: query });
+        } catch (error) {
+          if (!/unknown variant|unknown method|method not found|unsupported/i.test(error.message)) throw error;
+        }
+      }
+      return request('thread/list', { ...params, searchTerm: query || undefined });
+    }, () => threads.map(thread => sessions.get(thread.id)?.thread ?? thread), archived, selectForDeletion);
+  }
+
   async function findSession(inSidebar = false, archived = false) {
-    const query = await vscode.window.showInputBox({ title: archived ? 'Find an archived chat' : 'Find a Codex chat',
-      placeHolder: 'Search by conversation title' });
-    if (query === undefined) return;
-    const { data } = await request('thread/list', { ...THREAD_FILTER, limit: 100, archived, searchTerm: query.trim() || undefined });
-    const choices = archived ? data : [...new Map([...threads.filter(thread =>
-      title(sessions.get(thread.id)?.thread ?? thread).toLowerCase().includes(query.trim().toLowerCase())),
-    ...data].map(thread => [thread.id, thread])).values()];
-    const picked = await vscode.window.showQuickPick(choices.map(thread => ({
-      label: title(sessions.get(thread.id)?.thread ?? thread), description: thread.cwd, id: thread.id,
-    })), { title: archived ? 'Restore an archived chat' : 'Open a Codex chat', matchOnDescription: true });
+    const picked = await searchHistory(archived);
     if (!picked) return;
-    if (archived) {
-      await request('thread/unarchive', { threadId: picked.id });
+    if (picked.deleteItems) return deleteChats(picked.deleteItems);
+    const { id } = picked;
+    if (picked.archived) {
+      await request('thread/unarchive', { threadId: id });
       await refresh();
     }
-    if (inSidebar) await showInSidebar(await getSession(picked.id));
-    else await openSession(picked.id);
+    if (inSidebar) await showInSidebar(await getSession(id));
+    else await openSession(id);
+  }
+
+  async function reopenClosedTab() {
+    const id = closedTabs.at(-1);
+    if (id) await openSession(id);
+    else void vscode.window.showInformationMessage('No recently closed Codex chat tabs.');
+  }
+
+  function openUsage(session = lastChat) {
+    return showUsage(request, snapshot => {
+      usageRevision++;
+      limits = snapshot;
+      usageReady = true;
+      publishAccount();
+    }, context.extensionUri, session?.thread.id);
+  }
+
+  async function copyLatestReply(session) {
+    const reply = [...session.turns.values()].flatMap(turn => [...turn.items.values()])
+      .findLast(item => item.type === 'agentMessage' && item.text);
+    if (reply) await vscode.env.clipboard.writeText(reply.text);
+    else void vscode.window.showInformationMessage('This chat has no Codex reply to copy.');
+  }
+
+  async function showChatStatus(session) {
+    const rows = [{ label: 'Chat ID', description: session.thread.id, copy: session.thread.id }];
+    const usage = session.tokenUsage;
+    if (usage) {
+      rows.push({ label: 'Last request input', description: usage.last.inputTokens.toLocaleString() });
+      rows.push({ label: 'Total tokens recorded', description: usage.total.totalTokens.toLocaleString() });
+      if (usage.modelContextWindow) rows.push({ label: 'Context window', description: usage.modelContextWindow.toLocaleString() });
+    } else rows.push({ label: 'Context usage will appear after a token update' });
+    const selected = await vscode.window.showQuickPick(rows, { title: 'Codex chat status' });
+    if (selected?.copy) await vscode.env.clipboard.writeText(selected.copy);
+  }
+
+  async function importChats() {
+    if (importing) return;
+    importing = true;
+    try {
+      const rpc = connect();
+      await rpc.ready;
+      if (await importClaudeChats(rpc, defaultCwd())) await refresh();
+    } finally {
+      importing = false;
+    }
+  }
+
+  function forgetSession(id) {
+    const session = sessions.get(id);
+    if (session) {
+      session.archiving = true;
+      session.panel?.dispose();
+      clearTimeout(session.publishTimer);
+    }
+    if (sidebarId === id) {
+      sidebarId = undefined;
+      ++sidebarVersion;
+      if (sidebar) sendBinding(sidebar, undefined);
+      void context.workspaceState.update('sidebarThread', undefined).then(undefined, logError);
+    }
+    if (lastChat === session) lastChat = undefined;
+    const closed = closedTabs.indexOf(id);
+    if (closed !== -1) closedTabs.splice(closed, 1);
+    sessions.delete(id);
+    threads = threads.filter(thread => thread.id !== id);
+    markUnread(id, false);
+    change.fire();
+  }
+
+  async function deleteChats(items) {
+    const selected = [...new Map(items.filter(item => item?.id && typeof item.label === 'string').map(item => [item.id, item])).values()];
+    if (!selected.length) return;
+    const message = selected.length === 1 ? 'Permanently delete this chat?' : `Permanently delete ${selected.length} chats?`;
+    const names = selected.slice(0, 12).map(item => item.label).join('\n');
+    const more = selected.length > 12 ? `\n…and ${selected.length - 12} more` : '';
+    const confirm = await vscode.window.showWarningMessage(message, {
+      modal: true, detail: `${names}${more}\n\nThis also deletes subagent chats spawned by these sessions. This cannot be undone.`,
+    }, 'Delete');
+    if (confirm !== 'Delete') return;
+
+    const failed = [];
+    let deleted = 0;
+    for (const item of selected) {
+      const session = sessions.get(item.id);
+      try {
+        if (session?.archiving || session?.busy || session?.activeTurn || session?.approvals.size) {
+          throw new Error('The chat is still running.');
+        }
+        if (session) session.archiving = true;
+        await request('thread/delete', { threadId: item.id });
+        forgetSession(item.id);
+        deleted++;
+      } catch (error) {
+        if (session && sessions.get(item.id) === session) session.archiving = false;
+        failed.push(`${item.label}: ${error.message}`);
+      }
+    }
+    void refresh().catch(logError);
+    if (failed.length) {
+      for (const error of failed) output.appendLine(error);
+      void vscode.window.showWarningMessage(`Deleted ${deleted} of ${selected.length} chats. ${failed[0]}`);
+    } else {
+      void vscode.window.showInformationMessage(deleted === 1 ? 'Deleted 1 chat.' : `Deleted ${deleted} chats.`);
+    }
+  }
+
+  async function deleteFromView(item, selection) {
+    const candidates = selection?.length ? selection : item ? [item] : view.selection;
+    const items = candidates.filter(entry => entry.contextValue === 'codexSession');
+    if (items.length) return deleteChats(items);
+    const picked = await searchHistory(false, true);
+    if (picked?.deleteItems) return deleteChats(picked.deleteItems);
   }
 
   async function manageSession(action, item) {
@@ -765,6 +1100,7 @@ function activate(context) {
       session.panel?.dispose();
       if (sidebarId === item.id) await showInSidebar(undefined);
       sessions.delete(item.id);
+      markUnread(item.id, false);
       threads = threads.filter(thread => thread.id !== item.id);
       change.fire();
       await refresh();
@@ -773,13 +1109,55 @@ function activate(context) {
     }
   }
 
-  async function forkSession(session, beforeTurnId) {
+  async function newChatWindow() {
+    await newSession();
+    await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow');
+  }
+
+  async function openChatFile(session, link) {
+    const match = /^(\.{0,2}\/[^?#]+?)(?::(\d+)(?::(\d+))?)?$/.exec(link);
+    if (!match) return;
+    const [, pathname, row, column] = match;
+    const absolute = path.resolve(session.thread.cwd, decodeURI(pathname));
+    const relative = path.relative(session.thread.cwd, absolute);
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) return;
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(absolute));
+    const options = { preview: true, viewColumn: vscode.ViewColumn.Beside };
+    if (row) {
+      const caret = document.validatePosition(new vscode.Position(Math.max(0, Number(row) - 1), Math.max(0, Number(column ?? 1) - 1)));
+      options.selection = new vscode.Range(caret, caret);
+    }
+    await vscode.window.showTextDocument(document, options);
+  }
+
+  async function branchReply(session, turnId, quote) {
+    const turns = [...session.turns.values()];
+    const index = turns.findIndex(turn => turn.id === turnId);
+    if (index === -1 || turns[index].status !== 'completed') return;
+    await forkSession(session, turns[index + 1]?.id, typeof quote === 'string' ? quote.slice(0, 12_000) : '');
+  }
+
+  async function attachEditorToChat() {
+    const editor = vscode.window.activeTextEditor;
+    if (editor?.document.uri.scheme !== 'file') return;
+    const attachment = editorAttachment(editor, true);
+    await focusChat();
+    const current = vscode.workspace.getConfiguration(ROOT).get('preferredLocation') === 'sidebar'
+      ? sidebar?.session ?? sessions.get(sidebarId) : lastChat;
+    if (!current) return;
+    current.attachments.set(randomBytes(12).toString('hex'), attachment);
+    publish(current);
+  }
+
+  async function forkSession(session, beforeTurnId, quote) {
     if (beforeTurnId && !session.turns.has(beforeTurnId)) return;
-    const { thread, model } = await request('thread/fork', { threadId: session.thread.id, beforeTurnId,
+    const response = await request('thread/fork', { threadId: session.thread.id, beforeTurnId,
       excludeTurns: true, deferGoalContinuation: true });
+    const { thread } = response;
     const fork = new Session(thread);
     fork.resumed = true;
-    fork.defaultModel = model;
+    applyRuntimeDefaults(fork, response);
+    fork.quote = quote;
     sessions.set(thread.id, fork);
     threads.unshift(thread);
     change.fire();
@@ -795,10 +1173,28 @@ function activate(context) {
     }
   }
 
+  async function changeGroups(action, item, selection) {
+    try {
+      await manageGroups(request, action, item, selection);
+    } finally {
+      await refresh();
+    }
+  }
+
+  async function filterSessions() {
+    const selected = await pickSessionFilters(filters);
+    if (!selected) return;
+    filters = selected;
+    await context.workspaceState.update('sessionFilters', filters);
+    view.message = filters.length ? `Session filters: ${filters.length} selected` : undefined;
+    change.fire();
+  }
+
   const view = vscode.window.createTreeView(`${ROOT}.sessions`, {
+    canSelectMany: true,
     treeDataProvider: {
       onDidChangeTreeData: change.event,
-      async getChildren() {
+      async getChildren(parent) {
         if (!loaded) {
           try {
             await refresh();
@@ -808,28 +1204,32 @@ function activate(context) {
               command: { command: `${ROOT}.refresh`, title: 'Reconnect' }, tooltip: error.message }];
           }
         }
-        const items = threads.map(thread => {
-          const session = sessions.get(thread.id);
-          const current = session?.thread ?? thread;
-          const item = new vscode.TreeItem(title(current));
-          item.id = thread.id;
-          item.contextValue = 'codexSession';
-          item.description = session?.approvals.size ? 'Needs input' : session?.activeTurn ? 'Running' : path.basename(current.cwd);
-          item.tooltip = `${title(current)}\n${current.cwd}`;
-          item.iconPath = new vscode.ThemeIcon(session?.approvals.size ? 'warning' : session?.activeTurn ? 'sync' : 'comment');
-          item.command = { command: `${ROOT}.open`, title: 'Open Session', arguments: [thread.id] };
-          return item;
-        });
-        if (cursor) items.push({ label: 'Load more sessions', command: { command: `${ROOT}.more`, title: 'Load More' } });
-        return items;
+        return sessionItems({
+          threads, sessions, groups, filters, unread, sidebarId, lastId: lastChat?.thread.id, cursor, root: ROOT,
+        }, parent);
       },
       getTreeItem: item => item,
     },
   });
-  context.subscriptions.push(output, change, view, status,
+  view.message = filters.length ? `Session filters: ${filters.length} selected` : undefined;
+  context.subscriptions.push(output, change, view, status, usageBar,
     vscode.window.onDidChangeActiveTextEditor(editor => { if (editor) lastEditor = editor; }),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration(`${ROOT}.useCtrlEnterToSend`)) sessions.forEach(publish);
+    }),
     vscode.workspace.registerTextDocumentContentProvider('altivola-codex-diff', {
       provideTextDocumentContent: uri => patches.get(uri.toString()) ?? '',
+    }),
+    vscode.window.registerWebviewViewProvider(`${ROOT}.accountUsage`, {
+      async resolveWebviewView(view) {
+        accountView = view;
+        view.onDidDispose(() => { if (accountView === view) accountView = undefined; });
+        publishAccount();
+        const wasConnected = server && !server.closed;
+        const rpc = connect();
+        await rpc.ready;
+        if (wasConnected) await refreshUsage(rpc);
+      },
     }),
     vscode.window.registerWebviewViewProvider(SIDEBAR, {
       async resolveWebviewView(webviewView) {
@@ -857,13 +1257,26 @@ function activate(context) {
     }, { webviewOptions: { retainContextWhenHidden: true } }),
     { dispose() { clearTimeout(refreshTimer); const rpc = server; server = undefined; rpc?.close(); } },
     vscode.commands.registerCommand(`${ROOT}.new`, () => report(() => newSession())),
-    vscode.commands.registerCommand(`${ROOT}.focus`, () => report(focusChat)),
+    vscode.commands.registerCommand(`${ROOT}.newWindow`, () => report(newChatWindow)),
+    vscode.commands.registerCommand(`${ROOT}.attachSelection`, () => report(attachEditorToChat)),
+    vscode.commands.registerCommand(`${ROOT}.focus`, () => report(() => {
+      if (vscode.workspace.getConfiguration(ROOT).get('useTerminal', false)) openTerminal();
+      else return focusChat();
+    })),
+    vscode.commands.registerCommand(`${ROOT}.toggleFocus`, () => report(toggleChatFocus)),
     vscode.commands.registerCommand(`${ROOT}.terminal`, () => report(() => openTerminal())),
-    vscode.commands.registerCommand(`${ROOT}.usage`, () => report(() => showUsage(request))),
+    vscode.commands.registerCommand(`${ROOT}.usage`, () => report(openUsage)),
+    vscode.commands.registerCommand(`${ROOT}.reopen`, () => report(reopenClosedTab)),
+    vscode.commands.registerCommand(`${ROOT}.importClaudeChats`, () => report(importChats)),
     vscode.commands.registerCommand(`${ROOT}.plugins`, () => report(() => showPlugins(request, defaultCwd()))),
     vscode.commands.registerCommand(`${ROOT}.newSidebar`, () => report(() => newSession(true))),
     vscode.commands.registerCommand(`${ROOT}.find`, () => report(() => findSession())),
     vscode.commands.registerCommand(`${ROOT}.findSidebar`, () => report(() => findSession(true))),
+    vscode.commands.registerCommand(`${ROOT}.deleteChats`, (item, selection) => report(() => deleteFromView(item, selection))),
+    vscode.commands.registerCommand(`${ROOT}.filterSessions`, () => report(filterSessions)),
+    vscode.commands.registerCommand(`${ROOT}.markUnread`, item => { if (item?.id) markUnread(item.id, !unread.has(item.id)); }),
+    ...['move', 'rename', 'remove'].map(action => vscode.commands.registerCommand(`${ROOT}.group.${action}`,
+      (item, selection) => report(() => changeGroups(action, item, selection)))),
     vscode.commands.registerCommand(`${ROOT}.archived`, () => report(() => findSession(false, true))),
     vscode.commands.registerCommand(`${ROOT}.openSidebar`, item => report(async () => showInSidebar(await getSession(item.id)))),
     ...['rename', 'fork', 'archive'].map(action => vscode.commands.registerCommand(`${ROOT}.${action}`, item => report(() => manageSession(action, item)))),

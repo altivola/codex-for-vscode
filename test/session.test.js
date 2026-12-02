@@ -50,3 +50,25 @@ test('parallel chats keep turns, plan steps, and context separate', () => {
   assert.deepEqual(sidebar.snapshot().attachments, [{ id: 'file', label: 'README.md' }]);
   assert.deepEqual(tab.snapshot().attachments, []);
 });
+
+test('saved timestamps and live token usage appear in a chat snapshot', () => {
+  const session = new Session({ id: 'chat', cwd: '/example' });
+  session.mergeTurns([{ id: 'turn', startedAt: 100, completedAt: 102, status: 'completed' }], { history: true });
+  assert.equal(session.receive('thread/tokenUsage/updated', {
+    tokenUsage: { last: { inputTokens: 30 }, modelContextWindow: 100 },
+  }), true);
+  const snapshot = session.snapshot();
+  assert.equal(snapshot.turns[0].startedAt, 100);
+  assert.equal(snapshot.turns[0].completedAt, 102);
+  assert.deepEqual(snapshot.contextUsage, { input: 30, limit: 100 });
+});
+
+test('a native Codex review result reopens as a readable reply', () => {
+  const session = new Session({ id: 'chat', cwd: '/example' });
+  session.mergeTurns([{ id: 'review', status: 'completed', items: [
+    { id: 'result', type: 'exitedReviewMode', review: 'No issues found.' },
+  ] }], { history: true });
+  const [turn] = session.snapshot().turns;
+  assert.equal(turn.items[0].type, 'agentMessage');
+  assert.equal(turn.items[0].text, 'No issues found.');
+});

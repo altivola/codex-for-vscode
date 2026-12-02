@@ -33,13 +33,22 @@ h1, #directory { display: block; overflow: hidden; text-overflow: ellipsis; whit
 .message { margin: 0 0 19px; min-width: 0; }
 .userMessage { background: var(--surface); border-left: 2px solid var(--accent); border-radius: 0 8px 8px 0; padding: 10px 13px; }
 .agentMessage, .plan { padding-inline: 13px; }
-.item-label { margin-bottom: 5px; font-size: 11px; font-weight: 650; color: var(--muted); }
+.item-label { display: flex; align-items: center; gap: 7px; margin-bottom: 5px; font-size: 11px; font-weight: 650; color: var(--muted); }
 .item-body { line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool { margin: 0 0 10px 13px; border: 1px solid var(--edge); border-radius: 6px; }
 .tool summary { margin: 0; padding: 6px 9px; overflow-wrap: anywhere; cursor: pointer; }
 pre { margin: 0; padding: 8px 10px; background: var(--surface); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool pre { border-top: 1px solid var(--edge); max-height: 260px; overflow: auto; }
-.code { margin: 8px 0; border: 1px solid var(--edge); border-radius: 5px; }
+.markdown { white-space: normal; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown pre { margin: 8px 0; border: 1px solid var(--edge); border-radius: 5px; }
+.markdown :not(pre) > code { background: var(--surface); padding: 1px 4px; border-radius: 3px; }
+.markdown ul, .markdown ol { padding-inline-start: 2em; }
+.markdown blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--edge); }
+.markdown table { border-collapse: collapse; display: block; overflow-x: auto; }
+.markdown th, .markdown td { padding: 4px 8px; border: 1px solid var(--edge); text-align: start; }
+.markdown a { color: var(--vscode-textLink-foreground); }
 .turn-note { margin: 3px 0 16px 13px; }
 .request { margin: 10px 0; padding: 12px; border: 1px solid var(--vscode-inputValidation-warningBorder, var(--edge)); border-radius: 7px; }
 .request h2 { margin: 0; font-size: 13px; }
@@ -80,7 +89,6 @@ textarea:focus-visible { outline: none; }
 .sidebar .conversation, .sidebar .bottom { padding-inline: 8px; }
 .sidebar .conversation { padding-block-start: 12px; }
 .sidebar #hint { display: none; }
-.sidebar #attach { margin-right: auto; }
 .sidebar .agentMessage, .sidebar .plan { padding-inline: 2px; }
 .sidebar .tool { margin-inline-start: 0; }
 .userMessage .item-label { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
@@ -90,3 +98,24 @@ textarea:focus-visible { outline: none; }
 #review-plan { margin-bottom: 16px; padding: 8px; border: 1px solid var(--edge); border-radius: 6px; }
 #review-plan summary { cursor: pointer; }
 #plan-editor { margin-block: 8px; border: 1px solid var(--edge); background: var(--surface); }
+
+.message-time, #context-usage { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.message-time { margin-inline-end: auto; }
+.copy-reply { margin-inline-start: auto; }
+#history { flex: none; font-size: 11px; padding: 2px 5px; }
+
+.reply-action, .copy-reply { padding: 2px 5px; }
+
+.found-message { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+#composer .actions { justify-content: start; border-top: 1px solid var(--edge); padding: 5px 6px; }
+#composer .tool-button { min-width: 24px; padding: 3px 4px; border: 1px solid transparent; }
+#composer #attach { font-size: 17px; line-height: 1; }
+#composer #slash { font: 13px var(--vscode-editor-font-family, monospace); }
+#composer #context-usage { color: var(--muted); }
+#composer #options, #composer #permission { padding: 3px 7px; max-width: 100%; border-radius: 7px; font-size: 11px; }
+#composer #permission { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-inline-start: auto; }
+#composer #send { min-width: 28px; height: 26px; padding: 2px 7px; margin-inline-start: 0; line-height: 1; font-size: 17px; }
+#composer #hint:empty { display: none; }
+#composer #prompt { resize: none; }
+#composer #prompt::placeholder { color: var(--vscode-input-placeholderForeground); }

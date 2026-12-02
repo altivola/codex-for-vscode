@@ -1,17 +1,5 @@
 const vscode = require('vscode');
 
-async function showUsage(request) {
-  const { rateLimits } = await request('account/rateLimits/read', {});
-  const options = [rateLimits?.primary, rateLimits?.secondary].filter(Boolean).map(window => {
-    const duration = window.windowDurationMins;
-    const label = duration ? `${duration % 60 ? duration + ' min' : duration / 60 + ' h'} window` : 'Usage window';
-    const detail = window.resetsAt ? `Resets ${new Date(window.resetsAt * 1000).toLocaleString()}` : undefined;
-    return { label, description: `${Math.round(window.usedPercent)}% used`, detail };
-  });
-  if (options.length) await vscode.window.showQuickPick(options, { title: 'Codex usage' });
-  else void vscode.window.showInformationMessage('Codex did not return usage limits for this account.');
-}
-
 async function showMcp(request, session) {
   const { data } = await request('mcpServerStatus/list', { threadId: session.resumed ? session.thread.id : undefined });
   const reload = { label: 'Reload MCP configuration', reload: true };
@@ -57,4 +45,4 @@ async function showPlugins(request, cwd) {
   void vscode.window.showInformationMessage(`${selected.label} ${plugin.installed ? 'uninstalled' : 'installed'}.`);
 }
 
-module.exports = { showMcp, showPlugins, showUsage };
+module.exports = { showMcp, showPlugins };

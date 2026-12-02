@@ -14,6 +14,7 @@ const prior = vscode.getState() ?? {};
 let state = { id: prior.id, drafts: prior.drafts ?? (prior.id ? { [prior.id]: prior.draft ?? '' } : {}) };
 let binding;
 let pendingPastes = 0;
+let highlighted;
 const pasteNotice = byId('paste-notice');
 
 function showPasteNotice(text) {
@@ -33,6 +34,7 @@ function switchThread(data) {
     turns.replaceChildren();
     requests.replaceChildren();
     cards.clear();
+    highlighted = undefined;
     pending.clear();
     byId('directory').textContent = '';
     byId('title').textContent = data.id ? 'Loading chat' : 'Codex chat';
@@ -46,6 +48,7 @@ function switchThread(data) {
   byId('welcome').hidden = Boolean(data.id) || !document.body.classList.contains('sidebar');
   byId('open-tab').hidden = !data.id || !document.body.classList.contains('sidebar');
   byId('composer').hidden = !data.id;
+  if (data.quote && !prompt.value) insertQuote(data.quote);
   vscode.setState(state);
   updateComposer();
 }
@@ -67,13 +70,51 @@ function saveDraft() {
   vscode.setState(state);
 }
 
-function formatMessage(body, text = '') {
-  const chunks = text.split(/^\s*```[^\n]*\n?/m);
-  body.replaceChildren(...chunks.map((chunk, index) =>
-    element(index % 2 ? 'pre' : 'div', index % 2 ? 'code' : 'prose', chunk.replace(/^\n|\n$/g, ''))));
+const markdown = window.markdownit({ html: false }).disable('image');
+const chatFilePattern = /^\.{0,2}\/(?!\/)[^?#]+$/;
+markdown.validateLink = url => /^https?:\/\//i.test(url) || chatFilePattern.test(url);
+const renderLink = markdown.renderer.rules.link_open ?? ((tokens, index, options, env, renderer) =>
+  renderer.renderToken(tokens, index, options));
+markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
+  const token = tokens[index];
+  const href = token.attrGet('href');
+  if (href && chatFilePattern.test(href)) {
+    token.attrSet('data-chat-file', href);
+    token.attrSet('href', '#');
+  }
+  return renderLink(tokens, index, options, env, renderer);
+};
+timeline.addEventListener('click', event => {
+  const file = event.target.closest('a[data-chat-file]');
+  if (!file) return;
+  event.preventDefault();
+  post('openChatFile', { link: file.dataset.chatFile });
+});
+
+function insertQuote(text) {
+  if (!text) return;
+  const quoted = text.trim().split('\n').map(line => '> ' + line).join('\n');
+  prompt.value += (prompt.value ? '\n\n' : '') + quoted + '\n\n';
+  saveDraft();
+  updateComposer();
+  prompt.focus();
 }
 
-function renderItem(item, key, turnId) {
+function replyExcerpt(card) {
+  const selection = window.getSelection();
+  if (selection?.toString().trim() && card.body.contains(selection.anchorNode) && card.body.contains(selection.focusNode)) {
+    return selection.toString();
+  }
+  return card.text ?? '';
+}
+
+function formatMessage(body, text = '') {
+  body.classList.add('markdown');
+  body.innerHTML = markdown.render(text);
+}
+
+function renderItem(item, key, turn) {
+  const turnId = turn.id;
   let card = cards.get(key);
   const tool = !['userMessage', 'agentMessage', 'plan'].includes(item.type);
   if (!card) {
@@ -91,6 +132,29 @@ function renderItem(item, key, turnId) {
       card.speaker = element('span', '', 'You');
       label.prepend(card.speaker);
     }
+    if (item.type === 'agentMessage') {
+      card.speaker = element('span', '', 'Codex');
+      const copy = element('button', 'copy-reply', 'Copy');
+      copy.type = 'button';
+      copy.title = 'Copy this reply';
+      copy.addEventListener('click', () => post('copyReply', { turnId, itemId: item.id }));
+      const quote = element('button', 'reply-action', 'Quote');
+      quote.type = 'button';
+      quote.addEventListener('mousedown', event => event.preventDefault());
+      quote.addEventListener('click', () => insertQuote(replyExcerpt(card).slice(0, 12_000)));
+      const branch = element('button', 'reply-action', 'Branch');
+      branch.type = 'button';
+      branch.title = 'Ask a follow-up in a separate chat';
+      branch.addEventListener('mousedown', event => event.preventDefault());
+      branch.addEventListener('click', () => post('branchReply', { turnId, quote: replyExcerpt(card).slice(0, 12_000) }));
+      card.branch = branch;
+      label.append(card.speaker, copy, quote, branch);
+    }
+    if (card.speaker) {
+      card.time = element('time', 'message-time');
+      card.time.hidden = true;
+      card.speaker.after(card.time);
+    }
     if (item.type === 'fileChange') {
       card.patch = element('button', 'patch', 'Review changes in editor');
       card.patch.type = 'button';
@@ -105,8 +169,17 @@ function renderItem(item, key, turnId) {
       : item.exitCode != null && item.exitCode !== 0 ? ` · Exit ${item.exitCode}`
         : ['failed', 'declined'].includes(item.status) ? ` · ${item.status}` : '';
     card.label.textContent = name + status;
-  } else if (item.type !== 'userMessage') {
-    card.label.textContent = { userMessage: 'You', agentMessage: 'Codex', plan: 'Plan' }[item.type];
+  } else if (item.type === 'plan') {
+    card.label.textContent = 'Plan';
+  }
+  const timestamp = item.type === 'userMessage' ? turn.startedAt : turn.completedAt;
+  if (card.time && timestamp && timestamp !== card.timestamp) {
+    const date = new Date(timestamp * 1000);
+    card.timestamp = timestamp;
+    card.time.dateTime = date.toISOString();
+    card.time.title = date.toLocaleString();
+    card.time.textContent = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    card.time.hidden = false;
   }
   if (card.text !== item.text) {
     card.text = item.text;
@@ -115,6 +188,7 @@ function renderItem(item, key, turnId) {
   }
   card.body.hidden = !item.text;
   if (card.patch) card.patch.hidden = !item.text;
+  if (card.branch) card.branch.hidden = turn.status !== 'completed';
   return card.node;
 }
 
@@ -179,14 +253,34 @@ function renderRequest(request) {
 
 function updateComposer() {
   send.disabled = !snapshot?.connected || snapshot.busy || submissions.has(state.id) || pendingPastes > 0 || (!prompt.value.trim() && !snapshot.attachments.length);
-  send.textContent = snapshot?.active ? 'Steer' : 'Send';
+  send.textContent = snapshot?.active ? '↪' : '↑';
+  send.setAttribute('aria-label', snapshot?.active ? 'Steer the current turn' : 'Send message');
   byId('stop').hidden = !snapshot?.active;
   byId('stop').disabled = Boolean(snapshot?.busy);
-  byId('options').disabled = !snapshot?.connected || snapshot.busy || snapshot.active;
-  byId('options').textContent = [snapshot?.mode, snapshot?.model, snapshot?.permissionProfile].filter(Boolean).join(' · ') || 'Model & mode';
+  const controlsDisabled = !snapshot?.connected || snapshot.busy || snapshot.active;
+  const model = byId('options');
+  const effort = snapshot?.effort;
+  const modelLabel = [snapshot?.model, effort && effort[0].toUpperCase() + effort.slice(1)].filter(Boolean).join(' · ');
+  model.disabled = controlsDisabled;
+  model.textContent = modelLabel || 'Model';
+  model.title = modelLabel ? `${modelLabel}. Choose model and reasoning.` : 'Choose model and reasoning';
+  const permission = byId('permission');
+  permission.disabled = controlsDisabled;
+  const profiles = { ':workspace': 'Workspace', ':read-only': 'Read only', ':danger-full-access': 'Full access' };
+  permission.textContent = snapshot?.mode || profiles[snapshot?.permissionProfile] || snapshot?.permissionProfile || 'Default';
+  permission.title = 'Change chat mode or permissions';
   byId('attach').disabled = !snapshot?.connected;
-  byId('hint').textContent = snapshot?.active ? 'Steer the current turn' : '';
-  send.title = 'Enter to send. Shift+Enter for a new line.';
+  byId('hint').textContent = snapshot?.active ? 'Steering' : '';
+  if (snapshot?.focusShortcut) prompt.placeholder = `Message Codex · ${snapshot.focusShortcut} to focus`;
+  const usage = snapshot?.contextUsage;
+  const meter = byId('context-usage');
+  meter.disabled = !snapshot?.connected;
+  meter.textContent = usage ? `${Math.round(100 * usage.input / usage.limit)}%` : '◷';
+  meter.title = usage
+    ? `${usage.input.toLocaleString()} input tokens in the last request, ${usage.limit.toLocaleString()} context limit`
+    : 'Chat status and context usage';
+  send.title = snapshot?.useCtrlEnterToSend ? 'Cmd/Ctrl+Enter to send. Enter for a new line.'
+    : 'Enter to send. Shift+Enter for a new line.';
 }
 
 function render(data) {
@@ -217,7 +311,7 @@ function render(data) {
     for (const item of turn.items) {
       const key = `${turn.id}/${item.id}`;
       used.add(key);
-      nodes.push(renderItem(item, key, turn.id));
+      nodes.push(renderItem(item, key, turn));
     }
     if (turn.status === 'interrupted' || turn.status === 'failed') {
       nodes.push(element('div', 'turn-note', turn.error || (turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed')));
@@ -341,6 +435,11 @@ prompt.addEventListener('input', () => {
   updateComposer();
 });
 prompt.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing && snapshot?.active && !snapshot.busy) {
+    event.preventDefault();
+    post('stop');
+    return;
+  }
   if (event.key === '/' && !event.isComposing && !prompt.value && snapshot?.connected) {
     event.preventDefault();
     post('slash');
@@ -352,7 +451,8 @@ prompt.addEventListener('keydown', event => {
     post('context', { fileOnly: true });
     return;
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  const enterSends = !snapshot?.useCtrlEnterToSend || event.ctrlKey || event.metaKey;
+  if (event.key === 'Enter' && enterSends && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     byId('composer').requestSubmit();
   }
@@ -368,11 +468,14 @@ byId('composer').addEventListener('submit', event => {
 });
 byId('start').addEventListener('click', () => post('new'));
 byId('resume').addEventListener('click', () => post('find'));
+byId('history').addEventListener('click', () => post('find'));
 byId('open-tab').addEventListener('click', () => post('openTab'));
 byId('slash').addEventListener('click', () => post('slash'));
 byId('approve-plan').addEventListener('click', () => post('approvePlan', { text: byId('plan-editor').value }));
 byId('attach').addEventListener('click', () => post('context'));
 byId('options').addEventListener('click', () => post('configure'));
+byId('permission').addEventListener('click', () => post('permissions'));
+byId('context-usage').addEventListener('click', () => post('status'));
 byId('stop').addEventListener('click', () => post('stop'));
 byId('reconnect').addEventListener('click', () => post('reconnect'));
 byId('older').addEventListener('click', () => {
@@ -383,7 +486,21 @@ window.addEventListener('message', event => {
   const data = event.data;
   if (data.type === 'thread') return switchThread(data);
   if (data.type === 'focus' && data.binding === binding) prompt.focus();
+  if (data.type === 'toggleFocus' && data.binding === binding) {
+    if (document.hasFocus() && document.activeElement === prompt) {
+      prompt.blur();
+      post('leaveComposer');
+    } else prompt.focus();
+  }
   if (data.type === 'snapshot' && data.binding === binding) render(data);
+  if (data.type === 'reveal' && data.binding === binding) {
+    highlighted?.classList.remove('found-message');
+    highlighted = cards.get(`${data.turnId}/${data.itemId}`)?.node;
+    if (highlighted) {
+      highlighted.classList.add('found-message');
+      highlighted.scrollIntoView({ block: 'center' });
+    }
+  }
   if (data.type === 'pasteResult' && data.binding === binding) {
     pendingPastes = Math.max(0, pendingPastes - 1);
     if (data.error) showPasteNotice(data.error);

@@ -2,7 +2,7 @@
   "name": "codex-for-vscode",
   "displayName": "Codex for VS Code by Altivola",
   "description": "A local Codex client with sidebar chat, parallel editor tabs, and session history.",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "publisher": "altivola",
   "license": "MIT",
   "repository": {
@@ -38,7 +38,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "package": "npx --yes --package @vscode/vsce vsce package --no-dependencies"
+    "package": "npx --yes --package @vscode/vsce vsce package"
   },
   "contributes": {
     "commands": [
@@ -85,7 +85,8 @@
       {
         "command": "codexForVscode.rename",
         "title": "Rename Session",
-        "category": "Codex for VS Code"
+        "category": "Codex for VS Code",
+        "icon": "$(edit)"
       },
       {
         "command": "codexForVscode.fork",
@@ -95,7 +96,8 @@
       {
         "command": "codexForVscode.archive",
         "title": "Archive Session",
-        "category": "Codex for VS Code"
+        "category": "Codex for VS Code",
+        "icon": "$(archive)"
       },
       {
         "command": "codexForVscode.focus",
@@ -112,6 +114,16 @@
         "category": "Codex for VS Code"
       },
       {
+        "command": "codexForVscode.reopen",
+        "title": "Reopen Closed Chat Tab",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.importClaudeChats",
+        "title": "Import Claude Code Chats",
+        "category": "Codex for VS Code"
+      },
+      {
         "command": "codexForVscode.usage",
         "title": "Show Usage",
         "category": "Codex for VS Code"
@@ -119,6 +131,53 @@
       {
         "command": "codexForVscode.plugins",
         "title": "Manage Plugins",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.filterSessions",
+        "title": "Filter Sessions",
+        "category": "Codex for VS Code",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "codexForVscode.markUnread",
+        "title": "Toggle Read Status",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.group.move",
+        "title": "Move Chat to Group",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.group.rename",
+        "title": "Rename Group",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.group.remove",
+        "title": "Remove Group",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.newWindow",
+        "title": "New Chat in Separate Window",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.attachSelection",
+        "title": "Add Selection to Codex Chat",
+        "category": "Codex for VS Code"
+      },
+      {
+        "command": "codexForVscode.deleteChats",
+        "title": "Delete Selected Chats",
+        "category": "Codex for VS Code",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codexForVscode.toggleFocus",
+        "title": "Toggle Chat Focus",
         "category": "Codex for VS Code"
       }
     ],
@@ -134,13 +193,18 @@
     "views": {
       "codexForVscode": [
         {
-          "id": "codexForVscode.conversation",
-          "name": "Chat",
+          "id": "codexForVscode.accountUsage",
+          "name": "Account & Usage",
           "type": "webview"
         },
         {
           "id": "codexForVscode.sessions",
-          "name": "Sessions"
+          "name": "Session Manager"
+        },
+        {
+          "id": "codexForVscode.conversation",
+          "name": "Chat",
+          "type": "webview"
         }
       ]
     },
@@ -176,6 +240,16 @@
           "command": "codexForVscode.refresh",
           "when": "view == codexForVscode.sessions",
           "group": "navigation@3"
+        },
+        {
+          "command": "codexForVscode.filterSessions",
+          "when": "view == codexForVscode.sessions",
+          "group": "navigation@4"
+        },
+        {
+          "command": "codexForVscode.deleteChats",
+          "when": "view == codexForVscode.sessions",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [
@@ -187,7 +261,7 @@
         {
           "command": "codexForVscode.rename",
           "when": "view == codexForVscode.sessions && viewItem == codexSession",
-          "group": "codex@2"
+          "group": "inline"
         },
         {
           "command": "codexForVscode.fork",
@@ -197,7 +271,32 @@
         {
           "command": "codexForVscode.archive",
           "when": "view == codexForVscode.sessions && viewItem == codexSession",
-          "group": "codex@4"
+          "group": "inline"
+        },
+        {
+          "command": "codexForVscode.markUnread",
+          "when": "view == codexForVscode.sessions && viewItem == codexSession",
+          "group": "codex@5"
+        },
+        {
+          "command": "codexForVscode.group.move",
+          "when": "view == codexForVscode.sessions && viewItem == codexSession",
+          "group": "codex@6"
+        },
+        {
+          "command": "codexForVscode.group.rename",
+          "when": "view == codexForVscode.sessions && viewItem == codexGroup",
+          "group": "codex@1"
+        },
+        {
+          "command": "codexForVscode.group.remove",
+          "when": "view == codexForVscode.sessions && viewItem == codexGroup",
+          "group": "codex@2"
+        },
+        {
+          "command": "codexForVscode.deleteChats",
+          "when": "view == codexForVscode.sessions && viewItem == codexSession",
+          "group": "codex@7"
         }
       ],
       "commandPalette": [
@@ -216,11 +315,34 @@
         {
           "command": "codexForVscode.archive",
           "when": "false"
+        },
+        {
+          "command": "codexForVscode.markUnread",
+          "when": "false"
+        },
+        {
+          "command": "codexForVscode.group.move",
+          "when": "false"
+        },
+        {
+          "command": "codexForVscode.group.rename",
+          "when": "false"
+        },
+        {
+          "command": "codexForVscode.group.remove",
+          "when": "false"
         }
       ],
       "editor/title": [
         {
           "command": "codexForVscode.focus",
+          "group": "navigation@80"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codexForVscode.attachSelection",
+          "when": "editorTextFocus && resourceScheme == file",
           "group": "navigation@80"
         }
       ]
@@ -248,20 +370,33 @@
           "default": false,
           "description": "Include the active file path in prompts when the file is inside the chat’s working directory."
         },
+        "codexForVscode.useCtrlEnterToSend": {
+          "type": "boolean",
+          "default": false,
+          "description": "Require Cmd+Enter or Ctrl+Enter to send chat messages."
+        },
         "codexForVscode.attachSelection": {
           "type": "boolean",
           "default": false,
           "description": "Include selected editor text in prompts when the file is inside the chat’s working directory."
+        },
+        "codexForVscode.useTerminal": {
+          "type": "boolean",
+          "default": false,
+          "description": "Open Codex in the integrated terminal when using the global focus action or shortcut."
         }
       }
     },
     "keybindings": [
       {
-        "command": "codexForVscode.focus",
+        "command": "codexForVscode.toggleFocus",
         "key": "ctrl+alt+c",
         "mac": "cmd+alt+c",
         "when": "!terminalFocus"
       }
     ]
+  },
+  "dependencies": {
+    "markdown-it": "15.0.3"
   }
 }

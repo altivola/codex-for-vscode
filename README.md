@@ -22,12 +22,20 @@ Set **Codex for VS Code: Executable** to the absolute path to your standalone CL
 - Click **Altivola** in the status bar or the chat button in the editor toolbar to focus chat. Set **Preferred Location** to choose between sidebar and editor.
 - To set your own shortcut, open **Preferences: Open Keyboard Shortcuts**. Search for **Codex for VS Code**, **New Sidebar Chat**, or **New Session in Editor Tab**.
 
+- Click **History** in a chat to search chat titles and messages, switch to archived chats, or load earlier results. Choose `/find` to jump to a match in the open chat. Use **Reopen Closed Chat Tab** from the Command Palette to reopen a chat you closed in this window.
+- Run **Import Claude Code Chats** or choose `/import` to select local Claude Code chats. Codex looks for up to 500 chats from the last ten years. Imported chats appear in session history when Codex finishes the import.
+- **Account & Usage** shows your email, plan, usage percentages, and next reset in the Activity Bar. Click **Usage details**, click **Codex usage** in the status bar, or choose `/usage` to open account limits, daily token activity, and the selected chat’s model breakdown when available. Choose `/status` for the chat ID and the latest recorded token usage.
+- The **Session Manager** has inline rename and archive actions. Cmd/Ctrl-click or Shift-click several sessions, then choose **Delete Selected Chats**. You can also enter selection mode from History to delete active or archived chats. Confirm the listed names before permanent deletion. Code and files in the workspace are not deleted.
+- Use **Quote** to bring a reply or selected text into your draft. Use **Branch** to ask a follow-up in a separate chat. Supported workspace links open in the editor. Choose `/review` to run Codex’s code review in the chat.
+- The composer has controls for context, commands, context usage, model and reasoning, mode, and permissions. Use **Cmd+Option+C** on macOS or **Ctrl+Alt+C** on other platforms to toggle chat focus. Turn on **Use Terminal** to open Codex in the integrated terminal from the global focus action.
+- Copy a reply directly or choose `/copy` for the latest reply. Press Escape in the composer to stop a running turn. Enable **Use Ctrl Enter To Send** to make Enter insert a newline.
+
 Connection errors are recorded in the **Codex for VS Code** output channel.
 
 ## Development
 
 Open this folder in desktop VS Code and run **Debug: Start Debugging** with the Extension Host launch configuration, or launch VS Code with `--extensionDevelopmentPath="$PWD"`.
 
-Run `npm test` for local checks. Run `npm run package` to build a VSIX.
+Run `npm ci` to install dependencies and `npm test` for local checks. Run `npm run package` to build a VSIX.
 
 Altivola maintains this independent extension for OpenAI's Codex CLI.

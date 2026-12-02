@@ -14,6 +14,8 @@ function itemView(item) {
     case 'agentMessage':
     case 'plan':
       return { ...view, text: item.text };
+    case 'exitedReviewMode':
+      return { ...view, type: 'agentMessage', text: item.review };
     case 'commandExecution':
       return { ...view, label: item.command, text: item.aggregatedOutput?.slice(-MAX_OUTPUT) ?? '', exitCode: item.exitCode };
     case 'fileChange':
@@ -45,6 +47,8 @@ class Session {
         state.status = turn.status;
         state.error = turn.error?.message;
       }
+      state.startedAt ??= turn.startedAt;
+      state.completedAt ??= turn.completedAt;
       const earlierItems = new Map();
       for (const item of turn.items ?? []) {
         const view = itemView(item);
@@ -65,6 +69,9 @@ class Session {
   receive(method, params) {
     const { turnId, itemId, item, turn, delta } = params;
     switch (method) {
+      case 'thread/tokenUsage/updated':
+        this.tokenUsage = params.tokenUsage;
+        return true;
       case 'turn/started':
         this.activeTurn = turn.id;
         this.plan = undefined;
@@ -122,9 +129,13 @@ class Session {
       busy: Boolean(this.busy),
       more: Boolean(this.cursor),
       error: this.error,
+      contextUsage: this.tokenUsage?.modelContextWindow ? {
+        input: this.tokenUsage.last.inputTokens, limit: this.tokenUsage.modelContextWindow,
+      } : undefined,
       mode: this.mode === 'plan' ? 'Plan' : undefined,
-      model: this.model,
-      permissionProfile: this.permissionProfile,
+      model: this.modelDisplayName ?? this.model ?? this.defaultModel ?? this.thread.model,
+      effort: this.effort ?? this.defaultEffort ?? this.thread.reasoningEffort,
+      permissionProfile: this.permissionProfile ?? this.defaultPermissionProfile,
       plan: this.plan,
       attachments: [...this.attachments].map(([id, item]) => ({ id, label: item.label })),
       approvals: [...this.approvals.values()],
