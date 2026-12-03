@@ -1,12 +1,24 @@
 const path = require('node:path')
 const vscode = require('vscode')
 const { title } = require('./session')
+const { chatStatus, statusLabels } = require('./activity')
+
+const stateIcons = {
+  idle: ['circle-outline', 'descriptionForeground'],
+  working: ['sync', 'charts.blue'],
+  waiting: ['bell', 'charts.yellow'],
+  completed: ['check', 'charts.green'],
+  interrupted: ['debug-pause', 'charts.orange'],
+  failed: ['error', 'errorForeground'],
+}
 
 const filterOptions = [
   ['active', 'Active chats'],
   ['waiting', 'Needs input'],
   ['running', 'Working'],
   ['finished', 'Completed'],
+  ['interrupted', 'Stopped'],
+  ['failed', 'Failed'],
   ['unread', 'Unread'],
   ['open', 'Open in VS Code'],
   ['closed', 'Closed in VS Code'],
@@ -24,14 +36,22 @@ async function pickSessionFilters(filters) {
   return picked?.map((item) => item.id)
 }
 
-function classify(thread, session, unread, open, lastId) {
-  const status = session?.thread.status ?? thread.status
-  const waiting = Boolean(session?.approvals.size || status?.activeFlags?.length)
-  const running = !waiting && Boolean(session?.activeTurn || status?.type === 'active')
+function classify(thread, session, outcome, unread, open, lastId) {
+  const status = chatStatus(
+    thread.status,
+    session?.latestTurn?.status ?? outcome,
+    session?.approvals.size,
+    session?.activeTurn,
+  )
+  const waiting = status === 'waiting'
+  const running = status === 'working'
   return {
+    status,
     waiting,
     running,
-    finished: !waiting && !running,
+    finished: status === 'completed',
+    interrupted: status === 'interrupted',
+    failed: status === 'failed',
     unread,
     open,
     closed: !open,
@@ -50,15 +70,19 @@ function matchesFilters(state, filters) {
   )
 }
 
-function sessionItems({ threads, sessions, groups, filters, unread, sidebarId, lastId, cursor, root }, parent) {
+function sessionItems(
+  { threads, sessions, groups, filters, unread, outcomes, sidebarId, lastId, cursor, root },
+  parent,
+) {
   const chats = new Map()
   const shown = new Map(groups.map((group) => [group.id, group]))
   for (const thread of threads) {
     const session = sessions.get(thread.id)
     const current = session?.thread ?? thread
     const state = classify(
-      thread,
+      current,
       session,
+      outcomes.get(thread.id),
       unread.has(thread.id),
       Boolean(session?.panel || sidebarId === thread.id),
       lastId,
@@ -69,17 +93,11 @@ function sessionItems({ threads, sessions, groups, filters, unread, sidebarId, l
     const item = new vscode.TreeItem(title(current))
     item.id = thread.id
     item.contextValue = 'codexSession'
-    item.description = state.waiting
-      ? 'Needs input'
-      : state.running
-        ? 'Working'
-        : state.unread
-          ? 'Unread'
-          : path.basename(current.cwd)
-    item.tooltip = `${title(current)}\n${current.cwd}`
-    item.iconPath = new vscode.ThemeIcon(
-      state.waiting ? 'bell' : state.running ? 'sync' : state.unread ? 'circle-filled' : 'comment',
-    )
+    const statusLabel = statusLabels[state.status]
+    const [icon, color] = stateIcons[state.status]
+    item.description = `${statusLabel} · ${state.unread ? 'Unread' : path.basename(current.cwd)}`
+    item.tooltip = `${title(current)}\n${statusLabel}${state.unread ? ' · Unread' : ''}\n${current.cwd}`
+    item.iconPath = new vscode.ThemeIcon(icon, new vscode.ThemeColor(color))
     item.command = { command: `${root}.open`, title: 'Open session', arguments: [thread.id] }
     if (!chats.has(sectionId)) chats.set(sectionId, [])
     chats.get(sectionId).push(item)

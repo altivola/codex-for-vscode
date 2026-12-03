@@ -113,10 +113,43 @@ rl.on('line', (line) => {
     const prompt = params.input.find((item) => item.type === 'text')?.text ?? ''
     current.preview ||= prompt
     fs.appendFileSync(`${dir}/turns.jsonl`, `${JSON.stringify({ settings: settings.get(current.id), ...params })}\n`)
-    const turn = { id: `fixture-turn-${++nextTurn}`, status: 'completed', items: [] }
+    const turn = { id: `fixture-turn-${++nextTurn}`, status: 'inProgress', items: [] }
     result = { turn }
-    notify('turn/completed', { threadId: current.id, turn })
+    const scope = { threadId: current.id, turnId: turn.id }
+    notify('turn/started', { ...scope, turn })
+    notify('item/completed', {
+      ...scope,
+      item: { id: 'fixture-prompt', type: 'userMessage', content: params.input },
+    })
+    const search = {
+      id: 'fixture-search',
+      type: 'commandExecution',
+      command: '/bin/zsh -lc "rg -n title src"',
+      commandActions: [{ type: 'search', path: 'src', query: 'title' }],
+    }
+    notify('item/completed', {
+      ...scope,
+      item: { ...search, status: 'completed', aggregatedOutput: 'src/session.js:3' },
+    })
+    const read = {
+      id: 'fixture-read',
+      type: 'commandExecution',
+      command: '/bin/zsh -lc "cat README.md"',
+      commandActions: [{ type: 'read', path: 'README.md' }],
+    }
+    notify('item/started', { ...scope, item: { ...read, status: 'inProgress' } })
+    setTimeout(() => {
+      notify('item/completed', { ...scope, item: { ...read, status: 'completed', aggregatedOutput: 'Fixture README' } })
+      const item = { id: 'fixture-reply', type: 'agentMessage', text: 'The title is ready. Want me to add a test?' }
+      notify('item/completed', { ...scope, item })
+      notify('turn/completed', { ...scope, turn: { ...turn, status: 'completed', items: [] } })
+    }, 7_000)
   }
+  if (method === 'thread/prediction/request')
+    notify('thread/prediction/updated', {
+      ...params,
+      result: { type: 'completed', text: 'Add a test for the sidebar title.' },
+    })
   if (method === 'account/rateLimits/read') result = { rateLimits: fallback }
   if (method === 'thread/list') {
     const hits = params.archived

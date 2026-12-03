@@ -99,11 +99,13 @@ function attachPanel(panel, context, inSidebar = false) {
 </main>
 <footer>
   <div class="bottom">
+    <div id="activity" role="status" hidden></div>
     <div id="error" role="alert" hidden></div>
     <div id="paste-notice" role="status" hidden></div>
     <form id="composer" hidden>
       <label class="sr-only" for="prompt">Message Codex</label>
       <textarea id="prompt" rows="2" data-image-limit="${MAX_PASTED_IMAGE_BYTES}" placeholder="Message Codex"></textarea>
+      <button type="button" id="suggestion" hidden><span></span><kbd>Tab</kbd></button>
       <div id="attachments" class="attachments"></div>
       <div class="actions">
         <button type="button" id="attach" class="tool-button" aria-label="Add context" title="Add files, images, or editor selection">+</button>
@@ -150,6 +152,7 @@ function activate(context) {
   let groups = []
   let filters = context.workspaceState.get('sessionFilters', [])
   const unread = new Set(context.workspaceState.get('unreadSessions', []))
+  const outcomes = new Map(context.workspaceState.get('sessionOutcomes', []))
   let cursor
   let loaded = false
   let listVersion = 0
@@ -242,9 +245,13 @@ function activate(context) {
       limits = undefined
       usageReady = true
       publishAccount()
+      for (const thread of threads) {
+        if (thread.status?.type === 'active') thread.status = { type: 'notLoaded' }
+      }
       for (const session of sessions.values()) {
         session.resumed = false
         session.activeTurn = undefined
+        session.thread.status = { type: 'notLoaded' }
         session.historyLoaded = false
         session.cursor = undefined
         session.approvals.clear()
@@ -335,6 +342,10 @@ function activate(context) {
         change.fire()
       }
       if (session?.receive(method, params)) publish(session)
+      if (session && method === 'turn/completed') {
+        rememberOutcome(session)
+        if (session.panel || sidebar?.session === session) requestPrediction(session)
+      }
       if (
         session &&
         method === 'turn/completed' &&
@@ -344,7 +355,10 @@ function activate(context) {
         markUnread(session.thread.id, true)
       if (method === 'thread/deleted' && params?.threadId) forgetSession(params.threadId)
       if (method === 'thread/status/changed') {
-        if (session) session.thread.status = params.status
+        if (session) {
+          session.thread.status = params.status
+          publish(session)
+        }
         const stored = threads.find((thread) => thread.id === params.threadId)
         if (stored) stored.status = params.status
         change.fire()
@@ -396,6 +410,23 @@ function activate(context) {
     output.appendLine(error.message)
   }
 
+  function rememberOutcome(session) {
+    const outcome = session.latestTurn?.status
+    const id = session.thread.id
+    if (!['completed', 'interrupted', 'failed'].includes(outcome) || outcomes.get(id) === outcome) return
+    outcomes.delete(id)
+    outcomes.set(id, outcome)
+    if (outcomes.size > 200) outcomes.delete(outcomes.keys().next().value)
+    void context.workspaceState.update('sessionOutcomes', [...outcomes]).then(undefined, logError)
+  }
+
+  function requestPrediction(session) {
+    const sourceTurnId = session.latestTurn?.id
+    if (!sourceTurnId || !session.suggestion || session.predictionTurnId === sourceTurnId) return
+    session.predictionTurnId = sourceTurnId
+    void request('thread/prediction/request', { threadId: session.thread.id, sourceTurnId }, 10_000).catch(logError)
+  }
+
   async function refresh(more = false) {
     const version = ++listVersion
     const [response, availableGroups] = await Promise.all([
@@ -411,7 +442,10 @@ function activate(context) {
     groups = availableGroups
     for (const thread of response.data) {
       const session = sessions.get(thread.id)
-      if (session?.updateTitle(thread)) publish(session)
+      if (!session) continue
+      const previous = session.status
+      if (thread.status) session.thread.status = thread.status
+      if (session.updateTitle(thread) || session.status !== previous) publish(session)
     }
     const drafts = [...sessions.values()]
       .filter((session) => !session.turns.size && session.historyLoaded)
@@ -434,6 +468,7 @@ function activate(context) {
         session.mergeTurns(thread.turns, { history: true, prepend: true })
       }
       session.historyLoaded = true
+      rememberOutcome(session)
     })
   }
 
@@ -1204,6 +1239,8 @@ function activate(context) {
   }
 
   function forgetSession(id) {
+    if (outcomes.delete(id))
+      void context.workspaceState.update('sessionOutcomes', [...outcomes]).then(undefined, logError)
     const session = sessions.get(id)
     if (session) {
       session.archiving = true
@@ -1431,6 +1468,7 @@ function activate(context) {
             groups,
             filters,
             unread,
+            outcomes,
             sidebarId,
             lastId: lastChat?.thread.id,
             cursor,

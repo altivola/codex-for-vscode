@@ -1,9 +1,67 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { Session } = require('../src/session')
+const { chatStatus } = require('../src/activity')
 
 const thread = { name: 'A session', cwd: '/workspace' }
 const reply = (id, text) => ({ id, type: 'agentMessage', text })
+
+test('the most recent turn and approval state determine the visible status', () => {
+  assert.equal(chatStatus({ type: 'notLoaded' }, 'failed', false, false), 'failed')
+  assert.equal(chatStatus({ type: 'active' }, 'failed', false, false), 'working')
+  const session = new Session({ cwd: '/workspace' })
+  session.receive('turn/started', { turn: { id: 'turn', status: 'inProgress' } })
+  assert.equal(session.snapshot().status, 'working')
+  session.approvals.set('approval', { turnId: 'turn' })
+  assert.equal(session.snapshot().status, 'waiting')
+  session.receive('turn/completed', { turn: { id: 'turn', status: 'interrupted' } })
+  assert.equal(session.snapshot().status, 'interrupted')
+})
+
+test('live activity describes a command while its details retain the exact invocation', () => {
+  const session = new Session({ cwd: '/workspace' })
+  session.receive('turn/started', { turn: { id: 'turn', status: 'inProgress' } })
+  const command = '/bin/zsh -lc "cat /workspace/README.md"'
+  session.receive('item/started', {
+    turnId: 'turn',
+    item: {
+      id: 'command',
+      type: 'commandExecution',
+      status: 'inProgress',
+      command,
+      commandActions: [{ type: 'read', path: '/workspace/README.md' }],
+    },
+  })
+  const snapshot = session.snapshot()
+  assert.equal(snapshot.activity, 'Reading README.md')
+  assert.equal(snapshot.turns[0].items[0].label, 'Read README.md')
+  assert.equal(snapshot.turns[0].items[0].command, command)
+  session.receive('item/completed', {
+    turnId: 'turn',
+    item: { id: 'command', type: 'commandExecution', status: 'completed', command },
+  })
+  session.receive('item/agentMessage/delta', { turnId: 'turn', itemId: 'reply', delta: 'The file says' })
+  assert.equal(session.snapshot().activity, 'Writing a reply')
+})
+
+test('a follow-up prediction belongs only to the completed turn that requested it', () => {
+  const session = new Session({ cwd: '/workspace' })
+  session.receive('turn/completed', {
+    turn: {
+      id: 'first',
+      status: 'completed',
+      items: [reply('reply', 'The change is ready. Want me to run the tests?')],
+    },
+  })
+  assert.equal(session.snapshot().suggestion, 'Yes, go ahead.')
+  session.predictionTurnId = 'first'
+  const update = { sourceTurnId: 'first', result: { type: 'completed', text: 'Run the sidebar tests.' } }
+  assert.equal(session.receive('thread/prediction/updated', update), true)
+  assert.equal(session.snapshot().suggestion, 'Run the sidebar tests.')
+  session.receive('turn/started', { turn: { id: 'second', status: 'inProgress' } })
+  assert.equal(session.receive('thread/prediction/updated', update), false)
+  assert.equal(session.snapshot().suggestion, undefined)
+})
 
 test('an accepted first prompt gives an unnamed session a stable one-line title', () => {
   const session = new Session({ name: null, preview: '', cwd: '/workspace' })

@@ -5,7 +5,9 @@ const turns = byId('turns')
 const requests = byId('requests')
 const prompt = byId('prompt')
 const send = byId('send')
+const suggestion = byId('suggestion')
 const cards = new Map()
+const commandGroups = new Map()
 const pending = new Map()
 const submissions = new Map()
 let loadingEarlier = false
@@ -34,12 +36,13 @@ function switchThread(data) {
     turns.replaceChildren()
     requests.replaceChildren()
     cards.clear()
+    commandGroups.clear()
     highlighted = undefined
     pending.clear()
     byId('directory').textContent = ''
     byId('title').textContent = data.id ? 'Loading chat' : 'Codex chat'
     byId('status').textContent = ''
-    for (const id of ['empty', 'error', 'plan', 'review-plan', 'older', 'reconnect']) byId(id).hidden = true
+    for (const id of ['empty', 'error', 'activity', 'plan', 'review-plan', 'older', 'reconnect']) byId(id).hidden = true
     byId('attachments').replaceChildren()
     byId('attachments').signature = undefined
     byId('plan').signature = undefined
@@ -132,6 +135,10 @@ function renderItem(item, key, turn) {
     const body = element(tool ? 'pre' : 'div', 'item-body')
     node.append(label, body)
     card = { node, label, body }
+    if (item.type === 'commandExecution') {
+      card.command = element('pre', 'command-input')
+      label.after(card.command)
+    }
     if (item.type === 'userMessage') {
       const fork = element('button', 'fork', 'Fork from here')
       fork.type = 'button'
@@ -185,6 +192,11 @@ function renderItem(item, key, turn) {
             ? ` · ${item.status}`
             : ''
     card.label.textContent = name + status
+    card.node.dataset.state = toolState(item)
+    if (card.command) {
+      card.command.textContent = item.command ?? ''
+      card.command.hidden = !item.command
+    }
   } else if (item.type === 'plan') {
     card.label.textContent = 'Plan'
   }
@@ -206,6 +218,31 @@ function renderItem(item, key, turn) {
   if (card.patch) card.patch.hidden = !item.text
   if (card.branch) card.branch.hidden = turn.status !== 'completed'
   return card.node
+}
+
+function toolState(item) {
+  if (item.status === 'inProgress') return 'working'
+  if (['failed', 'declined'].includes(item.status) || (item.exitCode != null && item.exitCode !== 0)) return 'failed'
+  return 'completed'
+}
+
+function renderCommandGroup(key, items, nodes) {
+  let group = commandGroups.get(key)
+  if (!group) {
+    const node = element('details', 'tool command-group')
+    const summary = element('summary', 'item-label')
+    const body = element('div', 'command-group-body')
+    node.append(summary, body)
+    group = { node, summary, body }
+    commandGroups.set(key, group)
+  }
+  const states = items.map(toolState)
+  const running = states.includes('working')
+  const failures = states.filter((state) => state === 'failed').length
+  group.summary.textContent = `${running ? 'Running' : 'Ran'} ${items.length} commands${failures ? ` · ${failures} failed` : ''}`
+  group.node.dataset.state = running ? 'working' : failures ? 'failed' : 'completed'
+  align(group.body, nodes)
+  return group.node
 }
 
 function align(parent, nodes) {
@@ -271,6 +308,12 @@ function renderRequest(request) {
 }
 
 function updateComposer() {
+  const nextPrompt =
+    snapshot?.connected && !snapshot.active && !snapshot.busy && !submissions.has(state.id) && !prompt.value
+      ? snapshot.suggestion
+      : undefined
+  suggestion.hidden = !nextPrompt
+  suggestion.firstElementChild.textContent = nextPrompt ?? ''
   send.disabled =
     !snapshot?.connected ||
     snapshot.busy ||
@@ -320,16 +363,17 @@ function render(data) {
   byId('directory').textContent = data.cwd
   byId('directory').title = data.cwd
   const status = byId('status')
-  status.textContent = !data.connected
+  const statusText = !data.connected
     ? 'Disconnected'
-    : data.approvals.length
-      ? 'Needs input'
-      : data.active
-        ? 'Working'
-        : data.busy
-          ? 'Loading'
-          : 'Ready'
-  status.dataset.active = data.active
+    : data.busy && data.status === 'idle'
+      ? 'Loading'
+      : data.statusLabel
+  if (status.textContent !== statusText) status.textContent = statusText
+  status.dataset.state = data.connected ? data.status : 'disconnected'
+  const activity = byId('activity')
+  const activityText = data.connected ? (data.activity ?? '') : ''
+  if (activity.textContent !== activityText) activity.textContent = activityText
+  activity.hidden = !activityText
   const error = byId('error')
   error.textContent = data.error ?? ''
   error.hidden = !data.error
@@ -341,13 +385,34 @@ function render(data) {
   reviewPlan(data)
   renderAttachments(data.attachments)
   const used = new Set()
+  const usedGroups = new Set()
   const nodes = []
   for (const turn of data.turns) {
+    const commands = []
+    const commandNodes = []
+    function flushCommands() {
+      if (commands.length === 1) nodes.push(commandNodes[0])
+      if (commands.length > 1) {
+        const key = `${turn.id}/${commands[0].id}`
+        nodes.push(renderCommandGroup(key, commands, commandNodes))
+        usedGroups.add(key)
+      }
+      commands.length = 0
+      commandNodes.length = 0
+    }
     for (const item of turn.items) {
       const key = `${turn.id}/${item.id}`
       used.add(key)
-      nodes.push(renderItem(item, key, turn))
+      const node = renderItem(item, key, turn)
+      if (item.type === 'commandExecution') {
+        commands.push(item)
+        commandNodes.push(node)
+      } else {
+        flushCommands()
+        nodes.push(node)
+      }
     }
+    flushCommands()
     if (turn.status === 'interrupted' || turn.status === 'failed') {
       nodes.push(
         element('div', 'turn-note', turn.error || (turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed')),
@@ -356,6 +421,7 @@ function render(data) {
   }
   align(turns, nodes)
   for (const key of cards.keys()) if (!used.has(key)) cards.delete(key)
+  for (const key of commandGroups.keys()) if (!usedGroups.has(key)) commandGroups.delete(key)
   const activeRequests = new Set()
   for (const request of data.approvals) {
     const key = String(request.id)
@@ -475,7 +541,19 @@ prompt.addEventListener('input', () => {
   saveDraft()
   updateComposer()
 })
+function useSuggestion() {
+  if (suggestion.hidden || !snapshot?.suggestion || prompt.value) return
+  prompt.value = snapshot.suggestion
+  prompt.focus()
+  prompt.dispatchEvent(new Event('input'))
+}
+suggestion.addEventListener('click', useSuggestion)
 prompt.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab' && !event.shiftKey && !event.isComposing && !suggestion.hidden) {
+    event.preventDefault()
+    useSuggestion()
+    return
+  }
   if (event.key === 'Escape' && !event.isComposing && snapshot?.active && !snapshot.busy) {
     event.preventDefault()
     post('stop')

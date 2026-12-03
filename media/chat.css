@@ -7,6 +7,11 @@
   --muted: var(--vscode-descriptionForeground);
   --surface: var(--vscode-sideBar-background);
   --accent: var(--vscode-textLink-foreground);
+  --working: var(--vscode-charts-blue, var(--accent));
+  --waiting: var(--vscode-charts-yellow, var(--vscode-editorWarning-foreground));
+  --completed: var(--vscode-charts-green, var(--vscode-testing-iconPassed));
+  --stopped: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground));
+  --failed: var(--vscode-errorForeground);
 }
 * {
   box-sizing: border-box;
@@ -104,8 +109,50 @@ h1,
   border: 1px solid var(--edge);
   border-radius: 99px;
 }
-#status[data-active="true"] {
-  color: var(--accent);
+#status[data-state="working"],
+.tool[data-state="working"] > summary,
+#activity {
+  color: var(--working);
+}
+#status[data-state="waiting"] {
+  color: var(--waiting);
+}
+#status[data-state="completed"] {
+  color: var(--completed);
+}
+#status[data-state="interrupted"] {
+  color: var(--stopped);
+}
+#status[data-state="failed"],
+.tool[data-state="failed"] > summary {
+  color: var(--failed);
+}
+#activity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-block: 0 7px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#activity::before {
+  content: "";
+  flex: 0 0 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: activity-spin 1s linear infinite;
+}
+@keyframes activity-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #activity::before {
+    animation: none;
+  }
 }
 #timeline {
   overflow: auto;
@@ -158,7 +205,7 @@ h1,
   overflow-wrap: anywhere;
 }
 .tool {
-  margin: 0 0 10px 13px;
+  margin: 0 0 7px 13px;
   border: 1px solid var(--edge);
   border-radius: 6px;
 }
@@ -167,6 +214,22 @@ h1,
   padding: 6px 9px;
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+.tool summary::before {
+  content: "▸";
+}
+.tool[open] > summary::before {
+  content: "▾";
+}
+.command-group-body {
+  padding: 0 7px;
+}
+.command-group-body > .tool {
+  margin-inline-start: 0;
+}
+.tool .command-input {
+  max-height: 150px;
+  color: var(--muted);
 }
 pre {
   margin: 0;
@@ -521,4 +584,26 @@ textarea:focus-visible {
 }
 #composer #prompt::placeholder {
   color: var(--vscode-input-placeholderForeground);
+}
+#suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  width: calc(100% - 16px);
+  margin: 0 8px 5px;
+  text-align: start;
+  font-size: 12px;
+  color: var(--muted);
+}
+#suggestion span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#suggestion kbd {
+  color: var(--accent);
+  font: inherit;
 }
