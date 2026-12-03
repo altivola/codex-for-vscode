@@ -1,7 +1,8 @@
 const MAX_OUTPUT = 30_000
 
 function title(thread) {
-  return (thread.name || thread.preview || 'New session').trim().replace(/\s+/g, ' ').slice(0, 96) || 'New session'
+  const preview = thread.preview?.trim().split(/\r?\n/, 1)[0]
+  return (thread.name?.trim() || preview || 'New session').replace(/\s+/g, ' ').slice(0, 96).trimEnd()
 }
 
 function itemView(item) {
@@ -62,6 +63,9 @@ class Session {
   /** @type {any} */ defaultEffort
   /** @type {any} */ permissionProfile
   /** @type {any} */ defaultPermissionProfile
+  /** @type {any} */ defaultApprovalPolicy
+  /** @type {string | undefined} */ approvalsReviewer
+  /** @type {{ approvalsReviewer: 'auto_review' | 'user', approvalPolicy: any, permissions: string } | undefined} */ approvalSettings
   /** @type {any} */ resumed
   /** @type {any} */ historyLoaded
   /** @type {any} */ quote
@@ -76,6 +80,34 @@ class Session {
     this.turns = new Map()
     this.approvals = new Map()
     this.attachments = new Map()
+  }
+
+  /** @param {{ name?: string | null, preview?: string }} metadata */
+  updateTitle({ name, preview }) {
+    const previous = title(this.thread)
+    if (!this.thread.name?.trim() && name?.trim()) this.thread.name = name
+    if (!this.thread.preview?.trim() && preview?.trim()) this.thread.preview = preview
+    return title(this.thread) !== previous
+  }
+
+  get autoPermissions() {
+    return this.approvalsReviewer === 'auto_review' || this.approvalsReviewer === 'guardian_subagent'
+  }
+
+  /** @param {string} profile */
+  permissionSettings(profile, auto = false) {
+    if (auto) {
+      return /** @type {const} */ ({
+        approvalsReviewer: 'auto_review',
+        approvalPolicy: 'on-request',
+        permissions: ':workspace',
+      })
+    }
+    return /** @type {const} */ ({
+      approvalsReviewer: 'user',
+      approvalPolicy: this.defaultApprovalPolicy ?? 'on-request',
+      permissions: profile,
+    })
   }
 
   mergeTurns(turns, { history = false, prepend = false } = {}) {
@@ -180,6 +212,7 @@ class Session {
       model: this.modelDisplayName ?? this.model ?? this.defaultModel ?? this.thread.model,
       effort: this.effort ?? this.defaultEffort ?? this.thread.reasoningEffort,
       permissionProfile: this.permissionProfile ?? this.defaultPermissionProfile,
+      autoPermissions: this.autoPermissions,
       plan: this.plan,
       attachments: [...this.attachments].map(([id, item]) => ({ id, label: item.label })),
       approvals: [...this.approvals.values()],

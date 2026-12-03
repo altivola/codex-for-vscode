@@ -19,6 +19,10 @@ const thread = (name) => ({
 const work = { id: 'group-work', name: 'Smoke Group' }
 const chats = [{ ...thread('Newest smoke chat'), section: work }, thread('Earlier smoke chat')]
 const groups = [work]
+let nextChat = 0
+let nextTurn = 0
+const profiles = [':workspace', ':read-only', ':danger-full-access']
+const settings = new Map()
 const storedTurn = {
   id: 'saved',
   status: 'completed',
@@ -81,7 +85,7 @@ rl.on('line', (line) => {
   if (method === 'thread/search')
     result = {
       data: chats
-        .filter((chat) => chat.name.toLowerCase().includes(params.searchTerm.toLowerCase()))
+        .filter((chat) => (chat.name || chat.preview).toLowerCase().includes(params.searchTerm.toLowerCase()))
         .map((thread) => ({ thread, snippet: 'Saved reply text with needle' })),
     }
   if (method === 'thread/fork') {
@@ -89,11 +93,35 @@ rl.on('line', (line) => {
     chats.unshift(created)
     result = { thread: created, model: 'Fixture model' }
   }
+  if (method === 'permissionProfile/list') result = { data: profiles.map((id) => ({ id, allowed: true })) }
+  if (method === 'thread/start') {
+    const created = { ...thread(`fixture-chat-${++nextChat}`), name: null, preview: '' }
+    chats.unshift(created)
+    result = {
+      thread: created,
+      activePermissionProfile: { id: ':danger-full-access' },
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+    }
+  }
+  if (method === 'thread/settings/update') {
+    settings.set(params.threadId, params)
+    fs.appendFileSync(`${dir}/settings.jsonl`, `${JSON.stringify(params)}\n`)
+  }
+  if (method === 'turn/start') {
+    const current = chats.find((chat) => chat.id === params.threadId)
+    const prompt = params.input.find((item) => item.type === 'text')?.text ?? ''
+    current.preview ||= prompt
+    fs.appendFileSync(`${dir}/turns.jsonl`, `${JSON.stringify({ settings: settings.get(current.id), ...params })}\n`)
+    const turn = { id: `fixture-turn-${++nextTurn}`, status: 'completed', items: [] }
+    result = { turn }
+    notify('turn/completed', { threadId: current.id, turn })
+  }
   if (method === 'account/rateLimits/read') result = { rateLimits: fallback }
   if (method === 'thread/list') {
     const hits = params.archived
       ? []
-      : chats.filter((chat) => !params.searchTerm || chat.name.includes(params.searchTerm))
+      : chats.filter((chat) => !params.searchTerm || (chat.name || chat.preview).includes(params.searchTerm))
     result = params.cursor
       ? { data: hits.slice(1), nextCursor: null }
       : { data: hits.slice(0, 1), nextCursor: hits.length > 1 ? 'page-2' : null }

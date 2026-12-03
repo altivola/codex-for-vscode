@@ -2,7 +2,7 @@
   "name": "codex-for-vscode",
   "displayName": "Codex for VS Code by Altivola",
   "description": "A local Codex client with sidebar chat, parallel editor tabs, and session history.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "altivola",
   "license": "MIT",
   "repository": {

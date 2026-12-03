@@ -409,6 +409,10 @@ function activate(context) {
     ])
     if (version !== listVersion) return
     groups = availableGroups
+    for (const thread of response.data) {
+      const session = sessions.get(thread.id)
+      if (session?.updateTitle(thread)) publish(session)
+    }
     const drafts = [...sessions.values()]
       .filter((session) => !session.turns.size && session.historyLoaded)
       .map((session) => session.thread)
@@ -572,7 +576,10 @@ function activate(context) {
           if (item.image) input.push({ type: 'localImage', path: item.image })
           if (item.clipboardImage) input.push(item.clipboardImage)
         }
-        const accepted = await run(current, () => sendTurn(current, input))
+        const accepted = await run(current, async () => {
+          await sendTurn(current, input)
+          current.updateTitle({ preview: message.text })
+        })
         if (accepted) for (const id of ids) current.attachments.delete(id)
         void target.webview.postMessage({
           type: accepted ? 'sent' : 'sendFailed',
@@ -610,7 +617,11 @@ function activate(context) {
 
   async function resumeSession(session) {
     if (session.resumed) return
-    const response = await request('thread/resume', { threadId: session.thread.id, excludeTurns: true })
+    const response = await request('thread/resume', {
+      threadId: session.thread.id,
+      excludeTurns: true,
+      ...session.approvalSettings,
+    })
     session.thread = response.thread
     applyRuntimeDefaults(session, response)
     session.resumed = true
@@ -645,6 +656,8 @@ function activate(context) {
     session.defaultModel = response.model
     session.defaultEffort = response.reasoningEffort
     session.defaultPermissionProfile = response.activePermissionProfile?.id
+    session.defaultApprovalPolicy ??= response.approvalPolicy
+    session.approvalsReviewer = response.approvalsReviewer
   }
 
   async function configure(session, selection) {
@@ -652,7 +665,11 @@ function activate(context) {
     const choices = [
       { label: 'Mode', id: 'mode', description: session.mode === 'plan' ? 'Plan' : 'Default' },
       { label: 'Model and reasoning', id: 'model', description: session.model ?? session.defaultModel },
-      { label: 'Permissions', id: 'permissions', description: session.permissionProfile ?? 'Codex configuration' },
+      {
+        label: 'Permissions',
+        id: 'permissions',
+        description: session.autoPermissions ? 'Auto' : (session.permissionProfile ?? 'Codex configuration'),
+      },
     ]
     const choice =
       selection === 'model'
@@ -674,13 +691,32 @@ function activate(context) {
       const { data } = await request('permissionProfile/list', { cwd: session.thread.cwd })
       const profiles = data
         .filter((profile) => profile.allowed)
-        .map((profile) => ({ label: profile.id, detail: profile.description }))
+        .map((profile) => ({ label: profile.id, detail: profile.description, auto: false }))
+      if (profiles.some((profile) => profile.label === ':workspace')) {
+        profiles.unshift({
+          label: 'Auto',
+          detail: 'Codex reviews approval requests in the workspace sandbox.',
+          auto: true,
+        })
+      }
       if (!profiles.length) {
         void vscode.window.showInformationMessage('Codex did not return any selectable permission profiles.')
         return
       }
       const profile = await vscode.window.showQuickPick(profiles, { title: 'Permission profile for this chat' })
-      if (profile && !session.activeTurn && !session.busy) session.permissionProfile = profile.label
+      if (!profile || session.activeTurn || session.busy) return
+      if (profile.auto || session.autoPermissions || session.approvalSettings) {
+        await run(session, async () => {
+          await resumeSession(session)
+          const settings = session.permissionSettings(profile.label, profile.auto)
+          await request('thread/settings/update', { threadId: session.thread.id, ...settings })
+          session.approvalSettings = settings
+          session.approvalsReviewer = settings.approvalsReviewer
+          session.permissionProfile = settings.permissions
+        })
+      } else {
+        session.permissionProfile = profile.label
+      }
     } else {
       const { data } = await request('model/list', {})
       const selected = await vscode.window.showQuickPick(

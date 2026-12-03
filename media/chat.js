@@ -292,7 +292,9 @@ function updateComposer() {
   permission.disabled = controlsDisabled
   const profiles = { ':workspace': 'Workspace', ':read-only': 'Read only', ':danger-full-access': 'Full access' }
   permission.textContent =
-    snapshot?.mode || profiles[snapshot?.permissionProfile] || snapshot?.permissionProfile || 'Default'
+    snapshot?.mode ||
+    (snapshot?.autoPermissions ? 'Auto' : profiles[snapshot?.permissionProfile] || snapshot?.permissionProfile) ||
+    'Default'
   permission.title = 'Change chat mode or permissions'
   byId('attach').disabled = !snapshot?.connected
   byId('hint').textContent = snapshot?.active ? 'Steering' : ''

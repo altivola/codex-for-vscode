@@ -5,6 +5,45 @@ const { Session } = require('../src/session')
 const thread = { name: 'A session', cwd: '/workspace' }
 const reply = (id, text) => ({ id, type: 'agentMessage', text })
 
+test('an accepted first prompt gives an unnamed session a stable one-line title', () => {
+  const session = new Session({ name: null, preview: '', cwd: '/workspace' })
+  assert.equal(session.snapshot().title, 'New session')
+  assert.equal(session.updateTitle({ preview: '  \nFix   the sidebar title\nSteps to reproduce' }), true)
+  assert.equal(session.snapshot().title, 'Fix the sidebar title')
+  assert.equal(session.updateTitle({ preview: 'Follow-up message' }), false)
+  assert.equal(session.snapshot().title, 'Fix the sidebar title')
+})
+
+test('cached sessions pick up saved previews and keep manual names', () => {
+  const session = new Session({ preview: '', cwd: '/workspace' })
+  assert.equal(session.updateTitle({ preview: 'Review the existing chat' }), true)
+  assert.equal(session.snapshot().title, 'Review the existing chat')
+  assert.equal(session.updateTitle({ name: 'My review' }), true)
+  assert.equal(session.updateTitle({ name: 'Stale name', preview: 'Another preview' }), false)
+  assert.equal(session.snapshot().title, 'My review')
+})
+
+test('Auto uses native approval review with workspace permissions and manual profiles restore user review', () => {
+  const session = new Session({ cwd: '/workspace' })
+  session.defaultApprovalPolicy = 'untrusted'
+  const auto = session.permissionSettings('Auto', true)
+  assert.deepEqual(auto, {
+    approvalsReviewer: 'auto_review',
+    approvalPolicy: 'on-request',
+    permissions: ':workspace',
+  })
+  session.approvalsReviewer = auto.approvalsReviewer
+  assert.equal(session.snapshot().autoPermissions, true)
+  const manual = session.permissionSettings(':read-only')
+  assert.deepEqual(manual, {
+    approvalsReviewer: 'user',
+    approvalPolicy: 'untrusted',
+    permissions: ':read-only',
+  })
+  session.approvalsReviewer = manual.approvalsReviewer
+  assert.equal(session.snapshot().autoPermissions, false)
+})
+
 test('saved history merges before live output without replacing streamed text', () => {
   const session = new Session(thread)
   session.receive('item/agentMessage/delta', { turnId: 'current', itemId: 'reply', delta: 'Live reply' })
