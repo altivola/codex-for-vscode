@@ -1,5 +1,5 @@
 ## What's new
 
-- After a reply, press **Tab** or click the suggested follow-up to put it in the composer.
-- The Session Manager shows color-coded status icons for working, waiting, completed, stopped, and failed chats.
-- See what Codex is doing while a chat runs. Related shell commands collapse into one row, with the exact commands and output available when you expand it.
+- Use Session Manager in the sidebar to open chats in editor tabs.
+- New installs can set up Codex and sign in with ChatGPT from a Get started tab. An existing Codex install and sign-in take you straight to chat.
+- Removed automatic follow-up suggestions from the composer.

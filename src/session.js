@@ -76,8 +76,6 @@ class Session {
   /** @type {any} */ editor
   /** @type {any} */ publishTimer
   /** @type {any} */ archiving
-  /** @type {string | undefined} */ predictionTurnId
-  /** @type {string | undefined} */ predictedPrompt
 
   constructor(thread) {
     this.thread = thread
@@ -118,19 +116,6 @@ class Session {
     if (runningItems.some((item) => item.type === 'agentMessage' && item.text)) return 'Writing a reply'
     const step = this.plan?.steps.find((entry) => entry.status === 'inProgress')
     return step?.step || 'Thinking'
-  }
-
-  get suggestion() {
-    const turn = this.latestTurn
-    if (this.activeTurn || turn?.status !== 'completed') return undefined
-    if (turn.id === this.predictionTurnId && this.predictedPrompt) return this.predictedPrompt
-    const reply = [...turn.items.values()].findLast((item) => item.type === 'agentMessage' && item.text)?.text
-    if (!reply) return undefined
-    if (this.mode === 'plan' && this.plan?.steps.length) return 'Review the plan for gaps.'
-    const lastLine = reply.trim().split('\n').at(-1)
-    return /(?:^|[.!?]\s+)(?:want me to|should i|would you like me to|do you want me to)\b[^?]*\?$/i.test(lastLine)
-      ? 'Yes, go ahead.'
-      : 'What should we do next?'
   }
 
   /** @param {string} profile */
@@ -185,8 +170,6 @@ class Session {
         return true
       case 'turn/started':
         this.activeTurn = turn.id
-        this.predictionTurnId = undefined
-        this.predictedPrompt = undefined
         this.plan = undefined
         this.error = undefined
         this.mergeTurns([turn])
@@ -198,11 +181,6 @@ class Session {
         for (const [id, approval] of this.approvals) {
           if (approval.turnId === turn.id) this.approvals.delete(id)
         }
-        return true
-      case 'thread/prediction/updated':
-        if (params.sourceTurnId !== this.predictionTurnId || this.activeTurn) return false
-        if (params.result.type !== 'completed' || typeof params.result.text !== 'string') return false
-        this.predictedPrompt = params.result.text.trim().slice(0, 500)
         return true
       case 'item/started':
       case 'item/completed': {
@@ -251,7 +229,6 @@ class Session {
       status,
       statusLabel: statusLabels[status],
       activity: this.activity,
-      suggestion: this.suggestion,
       busy: Boolean(this.busy),
       more: Boolean(this.cursor),
       error: this.error,

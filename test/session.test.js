@@ -44,25 +44,6 @@ test('live activity describes a command while its details retain the exact invoc
   assert.equal(session.snapshot().activity, 'Writing a reply')
 })
 
-test('a follow-up prediction belongs only to the completed turn that requested it', () => {
-  const session = new Session({ cwd: '/workspace' })
-  session.receive('turn/completed', {
-    turn: {
-      id: 'first',
-      status: 'completed',
-      items: [reply('reply', 'The change is ready. Want me to run the tests?')],
-    },
-  })
-  assert.equal(session.snapshot().suggestion, 'Yes, go ahead.')
-  session.predictionTurnId = 'first'
-  const update = { sourceTurnId: 'first', result: { type: 'completed', text: 'Run the sidebar tests.' } }
-  assert.equal(session.receive('thread/prediction/updated', update), true)
-  assert.equal(session.snapshot().suggestion, 'Run the sidebar tests.')
-  session.receive('turn/started', { turn: { id: 'second', status: 'inProgress' } })
-  assert.equal(session.receive('thread/prediction/updated', update), false)
-  assert.equal(session.snapshot().suggestion, undefined)
-})
-
 test('an accepted first prompt gives an unnamed session a stable one-line title', () => {
   const session = new Session({ name: null, preview: '', cwd: '/workspace' })
   assert.equal(session.snapshot().title, 'New session')

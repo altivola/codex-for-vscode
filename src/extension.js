@@ -16,8 +16,10 @@ const { patchSides } = require('./diffs')
 
 const VIEW = 'codexForVscode.chat'
 const ROOT = 'codexForVscode'
-const SIDEBAR = `${ROOT}.conversation`
+const OFFICIAL_CODEX = 'openai.chatgpt'
 const THREAD_FILTER = { sortKey: 'updated_at', sourceKinds: ['cli', 'vscode', 'appServer'], currentAccountOnly: true }
+
+class MissingCodexError extends Error {}
 
 function executable() {
   const configured = vscode.workspace.getConfiguration(ROOT).get('executable', '').trim()
@@ -28,7 +30,7 @@ function executable() {
 
   const name = process.platform === 'win32' ? 'codex.exe' : 'codex'
   const target = `${process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : process.platform}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`
-  const official = vscode.extensions.getExtension('openai.chatgpt')
+  const official = vscode.extensions.getExtension(OFFICIAL_CODEX)
   const candidates = (process.env.PATH ?? '')
     .split(path.delimiter)
     .filter(path.isAbsolute)
@@ -42,7 +44,7 @@ function executable() {
       // Try the next installation.
     }
   }
-  throw new Error('Install the Codex CLI or set Codex for VS Code: Executable in Settings.')
+  throw new MissingCodexError('Install Codex or set Codex for VS Code: Executable in Settings.')
 }
 
 function defaultCwd() {
@@ -52,7 +54,7 @@ function defaultCwd() {
   return active?.uri.fsPath ?? folders[0]?.uri.fsPath ?? os.homedir()
 }
 
-function attachPanel(panel, context, inSidebar = false) {
+function attachPanel(panel, context, setupOnly) {
   const media = vscode.Uri.joinPath(context.extensionUri, 'media')
   const markdown = vscode.Uri.file(require.resolve('markdown-it/browser'))
   const markdownRoot = vscode.Uri.joinPath(markdown, '..')
@@ -69,23 +71,24 @@ function attachPanel(panel, context, inSidebar = false) {
 <link rel="stylesheet" href="${url('chat.css')}">
 <title>Codex for VS Code</title>
 </head>
-<body class="${inSidebar ? 'sidebar' : 'editor'}">
-<header class="session-header">
+<body>
+<header class="session-header"${setupOnly ? ' hidden' : ''}>
   <div class="identity">
     <span class="mark" aria-hidden="true">&gt;_</span>
     <div class="workspace"><h1 id="title">New session</h1><span id="directory"></span></div>
   </div>
   <button type="button" id="history" title="Find a saved chat" aria-label="Find a saved chat">History</button>
   <span id="status" role="status"></span>
-  <button type="button" id="open-tab" hidden title="Open this conversation in an editor tab" aria-label="Open in Editor Tab">↗</button>
 </header>
 <main id="timeline" aria-label="Conversation">
   <div class="conversation">
     <button type="button" id="older" hidden>Load earlier turns</button>
-    <div id="welcome" class="welcome"${inSidebar ? '' : ' hidden'}>
-      <button type="button" id="start">New chat</button>
-      <button type="button" id="resume">Find a chat</button>
-    </div>
+    <section id="setup" class="setup" aria-labelledby="setup-title"${setupOnly ? '' : ' hidden'}>
+      <h2 id="setup-title">Get started</h2>
+      <p id="setup-message" role="status">Checking Codex…</p>
+      <button type="button" id="setup-action" hidden></button>
+      <button type="button" id="setup-help" hidden>Standalone CLI setup</button>
+    </section>
     <p id="empty" hidden>What are we working on?</p>
     <section id="plan" hidden aria-label="Plan"></section>
     <div id="turns"></div>
@@ -105,7 +108,6 @@ function attachPanel(panel, context, inSidebar = false) {
     <form id="composer" hidden>
       <label class="sr-only" for="prompt">Message Codex</label>
       <textarea id="prompt" rows="2" data-image-limit="${MAX_PASTED_IMAGE_BYTES}" placeholder="Message Codex"></textarea>
-      <button type="button" id="suggestion" hidden><span></span><kbd>Tab</kbd></button>
       <div id="attachments" class="attachments"></div>
       <div class="actions">
         <button type="button" id="attach" class="tool-button" aria-label="Add context" title="Add files, images, or editor selection">+</button>
@@ -157,15 +159,17 @@ function activate(context) {
   let loaded = false
   let listVersion = 0
   let refreshTimer
-  let sidebar
-  let sidebarId = context.workspaceState.get('sidebarThread')
-  let sidebarVersion = 0
+  let setupTarget
   let lastEditor = vscode.window.activeTextEditor
   let lastChat
-  let sidebarFocus = false
   const patches = new Map()
   const closedTabs = []
   let importing = false
+  let setup = { state: 'checking', message: undefined }
+  let setupCheck
+  let startingChat = false
+  let loginId
+  let setupAction = false
 
   function markUnread(id, value) {
     if (value === unread.has(id)) return
@@ -198,6 +202,8 @@ function activate(context) {
         target.focus = false
         void target.webview.postMessage({ type: 'focus', binding: target.binding })
       }
+    } else {
+      publishSetup()
     }
   }
 
@@ -223,13 +229,110 @@ function activate(context) {
       session.publishTimer = undefined
       if (session.panel) session.panel.title = title(session.thread)
       publishTo(session.editor, session)
-      publishTo(sidebar, session)
     }, 35)
   }
 
   function publishAccount() {
     updateUsageBar(usageBar, limits)
     if (accountView) showAccountSummary(accountView.webview, context.extensionUri, account, limits, usageReady)
+  }
+
+  function publishSetup() {
+    if (setupTarget?.ready) {
+      void setupTarget.webview.postMessage({ type: 'setup', binding: setupTarget.binding, ...setup })
+    }
+  }
+
+  function setSetup(state, message = undefined) {
+    setup = { state, message }
+    publishSetup()
+  }
+
+  function checkSetup(force = false) {
+    if (setupCheck) return setupCheck
+    if (!force && setup.state === 'ready' && server && !server.closed) return Promise.resolve(true)
+    if (setupAction || loginId) return Promise.resolve(false)
+    setSetup('checking')
+    setupCheck = request('account/read', { refreshToken: false }, 10_000)
+      .then((identity) => {
+        const ready = Boolean(identity.account) || identity.requiresOpenaiAuth === false
+        setSetup(ready ? 'ready' : 'signIn')
+        return ready
+      })
+      .catch((error) => {
+        logError(error)
+        setSetup(error instanceof MissingCodexError ? 'install' : 'retry')
+        return false
+      })
+      .finally(() => {
+        setupCheck = undefined
+      })
+    return setupCheck
+  }
+
+  async function continueSetup() {
+    if (!(await checkSetup(true)) || !setupTarget || startingChat) return
+    const target = setupTarget
+    startingChat = true
+    try {
+      await createSession()
+      target.view.dispose()
+    } catch (error) {
+      logError(error)
+      setSetup('retry', 'Could not open a chat. Try again.')
+    } finally {
+      startingChat = false
+    }
+  }
+
+  async function setupStep() {
+    if (setupAction) return
+    if (setup.state === 'retry') return continueSetup()
+    if (setup.state === 'reload') return vscode.commands.executeCommand('workbench.action.reloadWindow')
+    if (setup.state === 'signingIn' && loginId) {
+      const id = loginId
+      await request('account/login/cancel', { loginId: id })
+      if (loginId === id) loginId = undefined
+      await continueSetup()
+      return
+    }
+    if (setup.state !== 'install' && setup.state !== 'signIn') return
+    const install = setup.state === 'install'
+    setupAction = true
+    setSetup(install ? 'installing' : 'startingLogin')
+    try {
+      if (install) {
+        await vscode.commands.executeCommand('workbench.extensions.installExtension', OFFICIAL_CODEX, { enable: true })
+      } else {
+        const response = await request('account/login/start', { type: 'chatgpt' })
+        const uri = vscode.Uri.parse(response.authUrl)
+        if (response.type !== 'chatgpt' || !response.loginId || uri.scheme !== 'https')
+          throw new Error('Codex did not return a browser sign-in link.')
+        loginId = response.loginId
+        setSetup('signingIn')
+        if (!(await vscode.env.openExternal(uri))) throw new Error('Could not open the browser.')
+      }
+    } catch (error) {
+      logError(error)
+      if (loginId) {
+        const id = loginId
+        loginId = undefined
+        void request('account/login/cancel', { loginId: id }).catch(logError)
+      }
+      setSetup(
+        install ? 'install' : 'signIn',
+        install
+          ? 'Could not install Codex. Try again or use the standalone CLI.'
+          : 'Could not start sign-in. Try again.',
+      )
+      return
+    } finally {
+      setupAction = false
+    }
+    if (install) {
+      await continueSetup()
+      if (setup.state === 'install') setSetup('reload')
+    }
   }
 
   function connect() {
@@ -241,6 +344,8 @@ function activate(context) {
       output.appendLine(error.message)
       if (server !== rpc) return
       server = undefined
+      loginId = undefined
+      setSetup('retry')
       account = undefined
       limits = undefined
       usageReady = true
@@ -310,7 +415,7 @@ function activate(context) {
       })
       publish(session)
       change.fire()
-      if (!session.panel && sidebar?.session !== session)
+      if (!session.panel)
         void vscode.window
           .showInformationMessage(`Codex needs input in ${title(session.thread)}.`, 'Open Session')
           .then((choice) => {
@@ -334,6 +439,13 @@ function activate(context) {
         usageRevision++
         publishAccount()
         void refreshUsage(rpc)
+        if (!loginId && setupTarget) void report(continueSetup)
+      }
+      if (method === 'account/login/completed' && loginId && params.loginId === loginId) {
+        loginId = undefined
+        setupAction = false
+        if (params.success) void report(continueSetup)
+        else setSetup('signIn', 'Sign-in did not finish. Try again.')
       }
       const session = sessions.get(params?.threadId ?? params?.thread?.id)
       if (method === 'thread/name/updated' && session) {
@@ -342,17 +454,8 @@ function activate(context) {
         change.fire()
       }
       if (session?.receive(method, params)) publish(session)
-      if (session && method === 'turn/completed') {
-        rememberOutcome(session)
-        if (session.panel || sidebar?.session === session) requestPrediction(session)
-      }
-      if (
-        session &&
-        method === 'turn/completed' &&
-        !session.panel?.active &&
-        !(sidebar?.view.visible && sidebar.session === session)
-      )
-        markUnread(session.thread.id, true)
+      if (session && method === 'turn/completed') rememberOutcome(session)
+      if (session && method === 'turn/completed' && !session.panel?.active) markUnread(session.thread.id, true)
       if (method === 'thread/deleted' && params?.threadId) forgetSession(params.threadId)
       if (method === 'thread/status/changed') {
         if (session) {
@@ -418,13 +521,6 @@ function activate(context) {
     outcomes.set(id, outcome)
     if (outcomes.size > 200) outcomes.delete(outcomes.keys().next().value)
     void context.workspaceState.update('sessionOutcomes', [...outcomes]).then(undefined, logError)
-  }
-
-  function requestPrediction(session) {
-    const sourceTurnId = session.latestTurn?.id
-    if (!sourceTurnId || !session.suggestion || session.predictionTurnId === sourceTurnId) return
-    session.predictionTurnId = sourceTurnId
-    void request('thread/prediction/request', { threadId: session.thread.id, sourceTurnId }, 10_000).catch(logError)
   }
 
   async function refresh(more = false) {
@@ -543,8 +639,8 @@ function activate(context) {
     if (!session.historyLoaded) void loadHistory(session)
   }
 
-  function bindWebview(view, session, inSidebar = false) {
-    const target = { view, webview: view.webview, session, ready: false, inSidebar }
+  function bindWebview(view, session) {
+    const target = { view, webview: view.webview, session, ready: false }
     target.messages = target.webview.onDidReceiveMessage(async (message) => {
       if (!message || typeof message !== 'object') return
       if (message.type === 'ready') {
@@ -554,11 +650,14 @@ function activate(context) {
       }
       if (message.binding !== target.binding) return
       const current = target.session
+      if (!current && message.type === 'setupAction') return report(setupStep)
+      if (!current && message.type === 'setupHelp') {
+        await vscode.env.openExternal(vscode.Uri.parse('https://developers.openai.com/codex/cli/'))
+        return
+      }
       if (current) focusSession(current)
-      if (message.type === 'new' && inSidebar) return report(() => newSession(true))
-      if (message.type === 'find') return report(() => findSession(inSidebar))
+      if (message.type === 'find' && current) return report(() => findSession())
       if (!current) return
-      if (message.type === 'openTab' && inSidebar) return showPanel(current)
       if (message.type === 'copyReply' && typeof message.turnId === 'string' && typeof message.itemId === 'string') {
         const item = current.turns.get(message.turnId)?.items.get(message.itemId)
         if (item?.type === 'agentMessage' && typeof item.text === 'string')
@@ -636,7 +735,7 @@ function activate(context) {
         publish(current)
       }
     })
-    attachPanel(view, context, inSidebar)
+    attachPanel(view, context, !session)
     return target
   }
 
@@ -809,10 +908,9 @@ function activate(context) {
   }
 
   async function showSlashCommands(session, target) {
-    const { inSidebar } = target
     const options = [
-      ['/new', 'Start a new chat', () => newSession(inSidebar)],
-      ['/resume', 'Find a saved chat', () => findSession(inSidebar)],
+      ['/new', 'Start a new chat', newSession],
+      ['/resume', 'Find a saved chat', () => findSession()],
       ['/find', 'Find a message in this chat', () => findInChat(session, target)],
       ['/model', 'Set the model, reasoning, or permissions', () => configure(session)],
       ['/status', 'See chat ID and context usage', () => showChatStatus(session)],
@@ -912,11 +1010,7 @@ function activate(context) {
       openTerminal()
       return
     }
-    const target = lastChat?.panel?.active
-      ? lastChat.editor
-      : sidebar?.view.visible && sidebar.session === lastChat
-        ? sidebar
-        : undefined
+    const target = lastChat?.panel?.active ? lastChat.editor : undefined
     if (target?.ready) {
       void target.webview.postMessage({ type: 'toggleFocus', binding: target.binding })
       return
@@ -925,25 +1019,10 @@ function activate(context) {
   }
 
   async function focusChat() {
-    if (vscode.workspace.getConfiguration(ROOT).get('preferredLocation') === 'sidebar') {
-      if (sidebar?.session) {
-        await vscode.commands.executeCommand(`${SIDEBAR}.focus`)
-        if (sidebar?.session) focusSession(sidebar.session)
-        focusTarget(sidebar)
-      } else {
-        sidebarFocus = true
-        await vscode.commands.executeCommand(`${SIDEBAR}.focus`)
-        if (sidebar?.session) {
-          focusSession(sidebar.session)
-          focusTarget(sidebar)
-        } else if (!sidebarId) await newSession(true)
-      }
-    } else if (lastChat?.panel) {
-      lastChat.panel.reveal()
-      focusTarget(lastChat.editor)
-    } else {
-      await newSession()
-    }
+    if (!lastChat?.panel) return newSession()
+    lastChat.panel.reveal()
+    focusTarget(lastChat.editor)
+    return lastChat
   }
 
   async function addContext(target, session, fileOnly) {
@@ -1122,21 +1201,29 @@ function activate(context) {
     }
   }
 
-  async function showInSidebar(session) {
-    const version = ++sidebarVersion
-    sidebarId = session?.thread.id
-    await context.workspaceState.update('sidebarThread', sidebarId)
-    await vscode.commands.executeCommand(`${SIDEBAR}.focus`)
-    if (!sidebar || version !== sidebarVersion) return
-    sidebar.focus = Boolean(session)
-    sidebarFocus = false
-    sendBinding(sidebar, session)
-    if (session) focusSession(session)
-    if (session && !session.historyLoaded) void loadHistory(session)
-    change.fire()
+  async function newSession() {
+    if (await checkSetup()) return createSession()
+    if (setupTarget) {
+      setupTarget.view.reveal()
+      return
+    }
+    const panel = vscode.window.createWebviewPanel(
+      `${ROOT}.getStarted`,
+      'Get started with Codex',
+      vscode.ViewColumn.Active,
+      {
+        retainContextWhenHidden: true,
+      },
+    )
+    const target = bindWebview(panel, undefined)
+    setupTarget = target
+    panel.onDidDispose(() => {
+      target.messages.dispose()
+      if (setupTarget === target) setupTarget = undefined
+    })
   }
 
-  async function newSession(inSidebar = false) {
+  async function createSession() {
     const editor = vscode.window.activeTextEditor ?? lastEditor
     const cwd = (editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri.fsPath) ?? defaultCwd()
     const response = await request('thread/start', { cwd })
@@ -1148,8 +1235,8 @@ function activate(context) {
     sessions.set(thread.id, session)
     threads.unshift(thread)
     change.fire()
-    if (inSidebar) await showInSidebar(session)
-    else showPanel(session)
+    showPanel(session)
+    return session
   }
 
   function searchHistory(archived, selectForDeletion = false) {
@@ -1171,7 +1258,7 @@ function activate(context) {
     )
   }
 
-  async function findSession(inSidebar = false, archived = false) {
+  async function findSession(archived = false) {
     const picked = await searchHistory(archived)
     if (!picked) return
     if (picked.deleteItems) return deleteChats(picked.deleteItems)
@@ -1180,8 +1267,7 @@ function activate(context) {
       await request('thread/unarchive', { threadId: id })
       await refresh()
     }
-    if (inSidebar) await showInSidebar(await getSession(id))
-    else await openSession(id)
+    await openSession(id)
   }
 
   async function reopenClosedTab() {
@@ -1246,12 +1332,6 @@ function activate(context) {
       session.archiving = true
       session.panel?.dispose()
       clearTimeout(session.publishTimer)
-    }
-    if (sidebarId === id) {
-      sidebarId = undefined
-      ++sidebarVersion
-      if (sidebar) sendBinding(sidebar, undefined)
-      void context.workspaceState.update('sidebarThread', undefined).then(undefined, logError)
     }
     if (lastChat === session) lastChat = undefined
     const closed = closedTabs.indexOf(id)
@@ -1341,7 +1421,6 @@ function activate(context) {
     try {
       await request('thread/archive', { threadId: item.id })
       session.panel?.dispose()
-      if (sidebarId === item.id) await showInSidebar(undefined)
       sessions.delete(item.id)
       markUnread(item.id, false)
       threads = threads.filter((thread) => thread.id !== item.id)
@@ -1353,8 +1432,7 @@ function activate(context) {
   }
 
   async function newChatWindow() {
-    await newSession()
-    await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow')
+    if (await newSession()) await vscode.commands.executeCommand('workbench.action.moveEditorToNewWindow')
   }
 
   async function openChatFile(session, link) {
@@ -1386,11 +1464,7 @@ function activate(context) {
     const editor = vscode.window.activeTextEditor
     if (editor?.document.uri.scheme !== 'file') return
     const attachment = editorAttachment(editor, true)
-    await focusChat()
-    const current =
-      vscode.workspace.getConfiguration(ROOT).get('preferredLocation') === 'sidebar'
-        ? (sidebar?.session ?? sessions.get(sidebarId))
-        : lastChat
+    const current = await focusChat()
     if (!current) return
     current.attachments.set(randomBytes(12).toString('hex'), attachment)
     publish(current)
@@ -1451,11 +1525,14 @@ function activate(context) {
             await refresh()
           } catch (error) {
             logError(error)
+            const missing = error instanceof MissingCodexError
             return [
               {
-                label: 'Reconnect to Codex',
-                iconPath: new vscode.ThemeIcon('debug-disconnect'),
-                command: { command: `${ROOT}.refresh`, title: 'Reconnect' },
+                label: missing ? 'Set up Codex' : 'Reconnect to Codex',
+                iconPath: new vscode.ThemeIcon(missing ? 'tools' : 'debug-disconnect'),
+                command: missing
+                  ? { command: `${ROOT}.setup`, title: 'Set up Codex' }
+                  : { command: `${ROOT}.refresh`, title: 'Reconnect' },
                 tooltip: error.message,
               },
             ]
@@ -1469,7 +1546,6 @@ function activate(context) {
             filters,
             unread,
             outcomes,
-            sidebarId,
             lastId: lastChat?.thread.id,
             cursor,
             root: ROOT,
@@ -1492,6 +1568,12 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration(`${ROOT}.useCtrlEnterToSend`)) sessions.forEach(publish)
+      if (event.affectsConfiguration(`${ROOT}.executable`) && setupTarget && setup.state !== 'ready') {
+        void report(continueSetup)
+      }
+    }),
+    vscode.extensions.onDidChange(() => {
+      if (setupTarget && (setup.state === 'install' || setup.state === 'reload')) void report(continueSetup)
     }),
     vscode.workspace.registerTextDocumentContentProvider('altivola-codex-diff', {
       provideTextDocumentContent: (uri) => patches.get(uri.toString()) ?? '',
@@ -1503,40 +1585,18 @@ function activate(context) {
           if (accountView === view) accountView = undefined
         })
         publishAccount()
-        const wasConnected = server && !server.closed
-        const rpc = connect()
-        await rpc.ready
-        if (wasConnected) await refreshUsage(rpc)
+        try {
+          const wasConnected = server && !server.closed
+          const rpc = connect()
+          await rpc.ready
+          if (wasConnected) await refreshUsage(rpc)
+        } catch (error) {
+          logError(error)
+          usageReady = true
+          publishAccount()
+        }
       },
     }),
-    vscode.window.registerWebviewViewProvider(
-      SIDEBAR,
-      {
-        async resolveWebviewView(webviewView) {
-          const target = bindWebview(webviewView, undefined, true)
-          sidebar = target
-          webviewView.onDidDispose(() => {
-            target.messages.dispose()
-            if (sidebar === target) sidebar = undefined
-          })
-          const version = sidebarVersion
-          const id = sidebarId
-          if (!id) return
-          try {
-            const session = await getSession(id)
-            if (sidebar !== target || version !== sidebarVersion) return
-            target.focus = sidebarFocus
-            sidebarFocus = false
-            if (target.ready) sendBinding(target, session)
-            else target.session = session
-            if (!session.historyLoaded) void loadHistory(session)
-          } catch (error) {
-            logError(error)
-          }
-        },
-      },
-      { webviewOptions: { retainContextWhenHidden: true } },
-    ),
     {
       dispose() {
         clearTimeout(refreshTimer)
@@ -1546,6 +1606,7 @@ function activate(context) {
       },
     },
     vscode.commands.registerCommand(`${ROOT}.new`, () => report(() => newSession())),
+    vscode.commands.registerCommand(`${ROOT}.setup`, () => report(newSession)),
     vscode.commands.registerCommand(`${ROOT}.newWindow`, () => report(newChatWindow)),
     vscode.commands.registerCommand(`${ROOT}.attachSelection`, () => report(attachEditorToChat)),
     vscode.commands.registerCommand(`${ROOT}.focus`, () =>
@@ -1560,9 +1621,9 @@ function activate(context) {
     vscode.commands.registerCommand(`${ROOT}.reopen`, () => report(reopenClosedTab)),
     vscode.commands.registerCommand(`${ROOT}.importClaudeChats`, () => report(importChats)),
     vscode.commands.registerCommand(`${ROOT}.plugins`, () => report(() => showPlugins(request, defaultCwd()))),
-    vscode.commands.registerCommand(`${ROOT}.newSidebar`, () => report(() => newSession(true))),
+    vscode.commands.registerCommand(`${ROOT}.newSidebar`, () => report(newSession)),
     vscode.commands.registerCommand(`${ROOT}.find`, () => report(() => findSession())),
-    vscode.commands.registerCommand(`${ROOT}.findSidebar`, () => report(() => findSession(true))),
+    vscode.commands.registerCommand(`${ROOT}.findSidebar`, () => report(() => findSession())),
     vscode.commands.registerCommand(`${ROOT}.deleteChats`, (item, selection) =>
       report(() => deleteFromView(item, selection)),
     ),
@@ -1575,10 +1636,8 @@ function activate(context) {
         report(() => changeGroups(action, item, selection)),
       ),
     ),
-    vscode.commands.registerCommand(`${ROOT}.archived`, () => report(() => findSession(false, true))),
-    vscode.commands.registerCommand(`${ROOT}.openSidebar`, (item) =>
-      report(async () => showInSidebar(await getSession(item.id))),
-    ),
+    vscode.commands.registerCommand(`${ROOT}.archived`, () => report(() => findSession(true))),
+    vscode.commands.registerCommand(`${ROOT}.openSidebar`, (item) => report(() => openSession(item.id))),
     ...['rename', 'fork', 'archive'].map((action) =>
       vscode.commands.registerCommand(`${ROOT}.${action}`, (item) => report(() => manageSession(action, item))),
     ),

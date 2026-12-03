@@ -380,15 +380,33 @@ textarea:focus-visible {
   overflow: hidden;
   clip-path: inset(50%);
 }
-#open-tab {
-  flex: none;
+.setup {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+  padding: 12px 8px;
 }
-.welcome {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-block: 22px;
+.setup h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.setup p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+#setup-action {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: transparent;
+}
+#setup-action:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+#setup-help {
+  padding: 0;
+  border-color: transparent;
+  color: var(--accent);
 }
 .actions {
   flex-wrap: wrap;
@@ -443,37 +461,6 @@ textarea:focus-visible {
   margin-inline-start: 7px;
   color: var(--muted);
   font-size: 11px;
-}
-.sidebar .session-header {
-  padding: 6px 8px;
-  gap: 5px;
-}
-.sidebar .mark {
-  display: none;
-}
-.sidebar #status {
-  font-size: 10px;
-  padding: 2px 4px;
-}
-.sidebar #open-tab {
-  padding: 1px 5px;
-}
-.sidebar .conversation,
-.sidebar .bottom {
-  padding-inline: 8px;
-}
-.sidebar .conversation {
-  padding-block-start: 12px;
-}
-.sidebar #hint {
-  display: none;
-}
-.sidebar .agentMessage,
-.sidebar .plan {
-  padding-inline: 2px;
-}
-.sidebar .tool {
-  margin-inline-start: 0;
 }
 .userMessage .item-label {
   display: flex;
@@ -584,26 +571,4 @@ textarea:focus-visible {
 }
 #composer #prompt::placeholder {
   color: var(--vscode-input-placeholderForeground);
-}
-#suggestion {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-  width: calc(100% - 16px);
-  margin: 0 8px 5px;
-  text-align: start;
-  font-size: 12px;
-  color: var(--muted);
-}
-#suggestion span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#suggestion kbd {
-  color: var(--accent);
-  font: inherit;
 }

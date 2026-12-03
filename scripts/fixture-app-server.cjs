@@ -23,6 +23,9 @@ let nextChat = 0
 let nextTurn = 0
 const profiles = [':workspace', ':read-only', ':danger-full-access']
 const settings = new Map()
+let signedIn = process.env.FIXTURE_SIGNED_OUT !== '1'
+let loginTimer
+const fixtureAccount = { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'plus' }
 const storedTurn = {
   id: 'saved',
   status: 'completed',
@@ -46,8 +49,22 @@ rl.on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (id === undefined) return
   let result = {}
-  if (method === 'account/read')
-    result = { account: { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'plus' } }
+  if (method === 'account/read') result = { account: signedIn ? fixtureAccount : null, requiresOpenaiAuth: true }
+  if (method === 'account/login/start') {
+    result = { type: 'chatgpt', authUrl: 'https://example.invalid/', loginId: 'fixture-login' }
+    clearInterval(loginTimer)
+    loginTimer = setInterval(() => {
+      if (!fs.existsSync(`${dir}/complete-sign-in`)) return
+      clearInterval(loginTimer)
+      signedIn = true
+      notify('account/login/completed', { loginId: 'fixture-login', success: true })
+      notify('account/updated', { authMode: 'chatgpt', planType: 'plus' })
+    }, 150)
+  }
+  if (method === 'account/login/cancel') {
+    clearInterval(loginTimer)
+    result = { status: 'canceled' }
+  }
   if (method === 'account/usage/read')
     result = params?.threadId
       ? {
@@ -145,11 +162,6 @@ rl.on('line', (line) => {
       notify('turn/completed', { ...scope, turn: { ...turn, status: 'completed', items: [] } })
     }, 7_000)
   }
-  if (method === 'thread/prediction/request')
-    notify('thread/prediction/updated', {
-      ...params,
-      result: { type: 'completed', text: 'Add a test for the sidebar title.' },
-    })
   if (method === 'account/rateLimits/read') result = { rateLimits: fallback }
   if (method === 'thread/list') {
     const hits = params.archived

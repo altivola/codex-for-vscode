@@ -70,10 +70,7 @@ function matchesFilters(state, filters) {
   )
 }
 
-function sessionItems(
-  { threads, sessions, groups, filters, unread, outcomes, sidebarId, lastId, cursor, root },
-  parent,
-) {
+function sessionItems({ threads, sessions, groups, filters, unread, outcomes, lastId, cursor, root }, parent) {
   const chats = new Map()
   const shown = new Map(groups.map((group) => [group.id, group]))
   for (const thread of threads) {
@@ -84,7 +81,7 @@ function sessionItems(
       session,
       outcomes.get(thread.id),
       unread.has(thread.id),
-      Boolean(session?.panel || sidebarId === thread.id),
+      Boolean(session?.panel),
       lastId,
     )
     if (!matchesFilters(state, filters)) continue

@@ -1,8 +1,8 @@
 {
   "name": "codex-for-vscode",
   "displayName": "Codex for VS Code by Altivola",
-  "description": "A local Codex client with sidebar chat, parallel editor tabs, and session history.",
-  "version": "0.8.0",
+  "description": "A local Codex client with parallel editor tabs and a session manager.",
+  "version": "0.9.0",
   "publisher": "altivola",
   "license": "MIT",
   "repository": {
@@ -53,20 +53,8 @@
         "icon": "$(add)"
       },
       {
-        "command": "codexForVscode.newSidebar",
-        "title": "New Sidebar Chat",
-        "category": "Codex for VS Code",
-        "icon": "$(add)"
-      },
-      {
         "command": "codexForVscode.find",
         "title": "Find Session in Editor Tab",
-        "category": "Codex for VS Code",
-        "icon": "$(search)"
-      },
-      {
-        "command": "codexForVscode.findSidebar",
-        "title": "Find Sidebar Chat",
         "category": "Codex for VS Code",
         "icon": "$(search)"
       },
@@ -80,11 +68,6 @@
         "title": "Refresh Sessions",
         "category": "Codex for VS Code",
         "icon": "$(refresh)"
-      },
-      {
-        "command": "codexForVscode.openSidebar",
-        "title": "Open in Sidebar",
-        "category": "Codex for VS Code"
       },
       {
         "command": "codexForVscode.rename",
@@ -204,11 +187,6 @@
         {
           "id": "codexForVscode.sessions",
           "name": "Session Manager"
-        },
-        {
-          "id": "codexForVscode.conversation",
-          "name": "Chat",
-          "type": "webview"
         }
       ]
     },
@@ -220,16 +198,6 @@
     ],
     "menus": {
       "view/title": [
-        {
-          "command": "codexForVscode.newSidebar",
-          "when": "view == codexForVscode.conversation",
-          "group": "navigation@1"
-        },
-        {
-          "command": "codexForVscode.findSidebar",
-          "when": "view == codexForVscode.conversation",
-          "group": "navigation@2"
-        },
         {
           "command": "codexForVscode.new",
           "when": "view == codexForVscode.sessions",
@@ -257,11 +225,6 @@
         }
       ],
       "view/item/context": [
-        {
-          "command": "codexForVscode.openSidebar",
-          "when": "view == codexForVscode.sessions && viewItem == codexSession",
-          "group": "codex@1"
-        },
         {
           "command": "codexForVscode.rename",
           "when": "view == codexForVscode.sessions && viewItem == codexSession",
@@ -304,10 +267,6 @@
         }
       ],
       "commandPalette": [
-        {
-          "command": "codexForVscode.openSidebar",
-          "when": "false"
-        },
         {
           "command": "codexForVscode.rename",
           "when": "false"
@@ -359,15 +318,6 @@
           "default": "",
           "scope": "application",
           "description": "Absolute path to a Codex CLI binary. When empty, use Codex on PATH or the binary bundled with the official extension."
-        },
-        "codexForVscode.preferredLocation": {
-          "type": "string",
-          "enum": [
-            "sidebar",
-            "editor"
-          ],
-          "default": "sidebar",
-          "description": "Where the Focus Chat action opens Altivola."
         },
         "codexForVscode.attachOpenFile": {
           "type": "boolean",

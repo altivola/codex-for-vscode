@@ -5,13 +5,13 @@ const turns = byId('turns')
 const requests = byId('requests')
 const prompt = byId('prompt')
 const send = byId('send')
-const suggestion = byId('suggestion')
 const cards = new Map()
 const commandGroups = new Map()
 const pending = new Map()
 const submissions = new Map()
 let loadingEarlier = false
 let snapshot
+let setup = { state: 'checking' }
 const prior = vscode.getState() ?? {}
 const state = { id: prior.id, drafts: prior.drafts ?? (prior.id ? { [prior.id]: prior.draft ?? '' } : {}) }
 let binding
@@ -40,7 +40,7 @@ function switchThread(data) {
     highlighted = undefined
     pending.clear()
     byId('directory').textContent = ''
-    byId('title').textContent = data.id ? 'Loading chat' : 'Codex chat'
+    byId('title').textContent = 'Loading chat'
     byId('status').textContent = ''
     for (const id of ['empty', 'error', 'activity', 'plan', 'review-plan', 'older', 'reconnect']) byId(id).hidden = true
     byId('attachments').replaceChildren()
@@ -48,12 +48,34 @@ function switchThread(data) {
     byId('plan').signature = undefined
     byId('plan-editor').planId = undefined
   }
-  byId('welcome').hidden = Boolean(data.id) || !document.body.classList.contains('sidebar')
-  byId('open-tab').hidden = !data.id || !document.body.classList.contains('sidebar')
+  renderSetup()
   byId('composer').hidden = !data.id
   if (data.quote && !prompt.value) insertQuote(data.quote)
   vscode.setState(state)
   updateComposer()
+}
+
+const setupSteps = {
+  checking: ['Checking Codex…'],
+  install: ['Install Codex to run chats in VS Code.', 'Install Codex'],
+  installing: ['Installing Codex…'],
+  reload: ['Reload VS Code to finish loading Codex.', 'Reload VS Code'],
+  signIn: ['Connect your ChatGPT account to start chatting.', 'Sign in with ChatGPT'],
+  startingLogin: ['Opening ChatGPT sign-in…'],
+  signingIn: ['Finish signing in in your browser.', 'Cancel sign-in'],
+  retry: ['Could not connect to Codex.', 'Check again'],
+  ready: ['Opening chat…'],
+}
+
+function renderSetup() {
+  byId('setup').hidden = Boolean(state.id)
+  if (state.id) return
+  const [message, label] = setupSteps[setup.state] ?? setupSteps.checking
+  byId('setup-message').textContent = setup.message ?? message
+  const action = byId('setup-action')
+  action.textContent = label ?? ''
+  action.hidden = !label
+  byId('setup-help').hidden = !['install', 'reload', 'retry'].includes(setup.state) && !setup.message
 }
 
 function post(type, fields = {}) {
@@ -308,12 +330,6 @@ function renderRequest(request) {
 }
 
 function updateComposer() {
-  const nextPrompt =
-    snapshot?.connected && !snapshot.active && !snapshot.busy && !submissions.has(state.id) && !prompt.value
-      ? snapshot.suggestion
-      : undefined
-  suggestion.hidden = !nextPrompt
-  suggestion.firstElementChild.textContent = nextPrompt ?? ''
   send.disabled =
     !snapshot?.connected ||
     snapshot.busy ||
@@ -541,19 +557,7 @@ prompt.addEventListener('input', () => {
   saveDraft()
   updateComposer()
 })
-function useSuggestion() {
-  if (suggestion.hidden || !snapshot?.suggestion || prompt.value) return
-  prompt.value = snapshot.suggestion
-  prompt.focus()
-  prompt.dispatchEvent(new Event('input'))
-}
-suggestion.addEventListener('click', useSuggestion)
 prompt.addEventListener('keydown', (event) => {
-  if (event.key === 'Tab' && !event.shiftKey && !event.isComposing && !suggestion.hidden) {
-    event.preventDefault()
-    useSuggestion()
-    return
-  }
   if (event.key === 'Escape' && !event.isComposing && snapshot?.active && !snapshot.busy) {
     event.preventDefault()
     post('stop')
@@ -589,10 +593,9 @@ byId('composer').addEventListener('submit', (event) => {
   timeline.scrollTop = timeline.scrollHeight
   post('send', { requestId, text: prompt.value, attachments: snapshot.attachments.map((item) => item.id) })
 })
-byId('start').addEventListener('click', () => post('new'))
-byId('resume').addEventListener('click', () => post('find'))
+byId('setup-action').addEventListener('click', () => post('setupAction'))
+byId('setup-help').addEventListener('click', () => post('setupHelp'))
 byId('history').addEventListener('click', () => post('find'))
-byId('open-tab').addEventListener('click', () => post('openTab'))
 byId('slash').addEventListener('click', () => post('slash'))
 byId('approve-plan').addEventListener('click', () => post('approvePlan', { text: byId('plan-editor').value }))
 byId('attach').addEventListener('click', () => post('context'))
@@ -608,6 +611,10 @@ byId('older').addEventListener('click', () => {
 window.addEventListener('message', (event) => {
   const data = event.data
   if (data.type === 'thread') return switchThread(data)
+  if (data.type === 'setup' && data.binding === binding) {
+    setup = data
+    renderSetup()
+  }
   if (data.type === 'focus' && data.binding === binding) prompt.focus()
   if (data.type === 'toggleFocus' && data.binding === binding) {
     if (document.hasFocus() && document.activeElement === prompt) {
