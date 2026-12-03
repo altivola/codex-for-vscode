@@ -90,8 +90,8 @@ env -u ELECTRON_RUN_AS_NODE '/Applications/Visual Studio Code.app/Contents/Resou
 
 There is no vsce token. Publishing goes through the web page under the user's **personal** Microsoft account (`jabbarworld1@gmail.com`, owner of publisher `altivola`). Their normal Brave profile is signed in to the **work** account, which gets "You do not have sufficient permission". Never use the work account.
 
-1. Open an incognito window: `open -na "Brave Browser" --args --incognito https://marketplace.visualstudio.com/manage/publishers/altivola`
-2. If it is not signed in, ask the user to sign in there with the personal account and wait. This is the only step that needs them.
+1. Open the dedicated Brave profile **Altivola Marketplace** (`Profile 1`), which keeps the personal account signed in: `open -na "Brave Browser" --args --profile-directory="Profile 1" https://marketplace.visualstudio.com/manage/publishers/altivola`
+2. If it is signed out, ask the user to sign in there with the personal account (and choose "Stay signed in") and wait. This is the only step that needs them.
 3. Find the tab: `agent-browser --session canva-brave tab list | grep marketplace`, then `tab <id>`. Confirm the page text contains `jabbarworld1` before doing anything.
 4. Row menu **More Actions...** → **Update** → `agent-browser upload "#file-upload" <abs path to vsix>` → check that the dialog shows the right file name → **Upload**. A CAPTCHA may appear; the user has to solve it.
 5. The row shows `Verifying <version>`. Microsoft's verification took over 10 minutes for 0.6.0. Poll the public API until it reports the new version:
