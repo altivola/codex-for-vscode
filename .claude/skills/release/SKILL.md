@@ -11,7 +11,7 @@ The user often leaves while this runs. Keep going without asking, except for the
 
 ## 1. Develop
 
-- Work in a worktree on a feature branch (`git worktree list`; e.g. `Personal/codex-for-vscode-chat`). The main checkout may hold someone else's uncommitted work: leave it alone.
+- Work in a worktree on a feature branch (`git worktree list`; e.g. `Personal/codex-for-vscode-<topic>`). The main checkout may hold someone else's uncommitted work: leave it alone. Remove the worktree and its branch once the work is merged.
 - `npm ci`, then edit `src/` and `media/`. The extension talks to the Codex CLI app server over JSON-RPC (`src/rpc.js`). Only use methods the server really has: generate the schema with `codex app-server generate-json-schema --out <dir>` and check there.
 - Bump `version` in `package.json` (and `package-lock.json`) once per release: minor for features, patch for fixes.
 - Add tests to `test/` for logic you add.
