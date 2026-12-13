@@ -2,6 +2,8 @@
 
 Use local Codex chats in VS Code editor tabs, with Session Manager in the sidebar. The extension uses the Codex CLI for sign-in and session history.
 
+![Two Codex chats side by side in VS Code, with account usage and Session Manager in the sidebar](images/parallel-chats.png)
+
 ## Getting started
 
 1. Install the [Altivola extension](https://marketplace.visualstudio.com/items?itemName=altivola.codex-for-vscode) or install a VSIX from [GitHub Releases](https://github.com/altivola/codex-for-vscode/releases/latest).
